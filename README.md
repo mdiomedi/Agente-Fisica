@@ -28,7 +28,18 @@ python scripts/demo_caida_libre.py
 python scripts/demo_movimiento_circular.py
 ```
 
-### 2. Cuadernos Interactivos en Google Colab
+### 2. Frontend Web (Streamlit)
+
+Interfaz gráfica para subir un video filmado y procesarlo, o correr la demo sintética sin subir nada:
+
+```bash
+source .venv/bin/activate
+streamlit run frontend/app.py
+```
+
+Se abre en `http://localhost:8501`. Desde la barra lateral se ajustan los parámetros de calibración y el rango HSV; en el área principal se elige entre **Subir video** o **Demo sintética**. Los resultados muestran las métricas cinemáticas, el dashboard de gráficos y el video anotado.
+
+### 3. Cuadernos Interactivos en Google Colab
 
 | Cuaderno | Descripción | Enlace |
 | :--- | :--- | :--- |
@@ -40,6 +51,7 @@ python scripts/demo_movimiento_circular.py
 ## 📁 Estructura del Proyecto
 
 - `src/`:
+  - `pipeline.py`: Pipeline reutilizable (calibración → tracking → cinemática → render) usado por la CLI y el frontend.
   - `tracking.py`: Seguimiento offline por color HSV (momentos subpíxel) y tracking con YOLO.
   - `calibration.py`: Calibración de escala (px/m con incerteza), ajuste de centro de Kåsa y control de perspectiva.
   - `kinematics.py`: Motor cinemático cartesiano y circular, filtrado Savitzky-Golay y ajuste por mínimos cuadrados.
@@ -51,6 +63,8 @@ python scripts/demo_movimiento_circular.py
   - `demo_caida_libre.py`: Script de ejecución completa para caída libre.
   - `demo_movimiento_circular.py`: Script de ejecución completa para movimiento circular.
   - `procesar_video_real.py`: Script CLI parametrizado para procesar videos filmados reales.
+- `frontend/`:
+  - `app.py`: Interfaz web en Streamlit (subir video / demo sintética, parámetros y visualización de resultados).
 - `GUIA_PROCESAR_VIDEO_REAL.md`: Manual paso a paso para filmar, calibrar y procesar videos reales de laboratorio.
 - `GUIA_FAMILIARIZACION_TECNOLOGIAS.md`: Manual pedagógico detallado con explicaciones conceptuales y guía para la defensa oral.
 - `DOCUMENTACION_10-10.md`: Registro oficial de avances y estado del proyecto con fecha 10-10.
