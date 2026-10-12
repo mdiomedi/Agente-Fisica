@@ -11,6 +11,40 @@ import pandas as pd
 import matplotlib.pyplot as plt
 
 
+def ensure_h264_web_video(video_path: str) -> str:
+    """
+    Convierte el video generado por OpenCV al códec H.264 (yuv420p)
+    utilizando imageio-ffmpeg para reproducción nativa en navegadores web (Chrome, Firefox, Streamlit).
+    """
+    if not os.path.exists(video_path) or os.path.getsize(video_path) == 0:
+        return video_path
+
+    try:
+        import subprocess
+        import imageio_ffmpeg
+
+        ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+        temp_h264_path = video_path.replace(".mp4", "_h264_temp.mp4")
+
+        cmd = [
+            ffmpeg_exe,
+            "-y",
+            "-i", video_path,
+            "-vcodec", "libx264",
+            "-pix_fmt", "yuv420p",
+            "-movflags", "+faststart",
+            "-loglevel", "error",
+            temp_h264_path,
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode == 0 and os.path.exists(temp_h264_path) and os.path.getsize(temp_h264_path) > 0:
+            os.replace(temp_h264_path, video_path)
+    except Exception as exc:
+        print(f"⚠️ Advertencia: No se pudo re-codificar a H.264 ({exc}).")
+
+    return video_path
+
+
 def plot_free_fall_dashboard(
     df: pd.DataFrame,
     fit_result: Optional[Dict[str, Any]] = None,
@@ -187,7 +221,7 @@ def render_annotated_video_cartesian(
 
     cap.release()
     out.release()
-    return video_output_path
+    return ensure_h264_web_video(video_output_path)
 
 
 def plot_kinematics_dashboard(
@@ -410,4 +444,4 @@ def render_annotated_video(
 
     cap.release()
     out.release()
-    return video_output_path
+    return ensure_h264_web_video(video_output_path)
