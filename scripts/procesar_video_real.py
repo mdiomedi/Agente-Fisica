@@ -14,7 +14,7 @@ import numpy as np
 # Asegurar importación de src
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from src.calibration import calculate_scale, fit_circle_kasa, check_perspective_distortion
+from src.calibration import calculate_scale, calibrate_scale_interactive, fit_circle_kasa, check_perspective_distortion
 from src.tracking import VideoTracker
 from src.kinematics import compute_circular_kinematics, fit_mcu, fit_mcuv
 from src.visualizer import plot_kinematics_dashboard, render_annotated_video
@@ -26,8 +26,8 @@ def parse_args():
         description="Pipeline automatizado para procesar videos reales de laboratorio (Línea III - Grupo 6)."
     )
     parser.add_argument("--video", type=str, required=True, help="Ruta al video filmado (.mp4, .avi, .mov).")
-    parser.add_argument("--pixel-dist", type=float, required=True, help="Longitud en píxeles del patrón de calibración.")
-    parser.add_argument("--real-dist", type=float, default=0.20, help="Longitud real del patrón en metros (default: 0.20 m).")
+    parser.add_argument("--pixel-dist", type=float, default=None, help="Longitud en píxeles del patrón de calibración (si se omite, se activa la calibración interactiva de 2 clicks).")
+    parser.add_argument("--real-dist", type=float, default=0.10, help="Longitud real del patrón en metros (default: 0.10 m = 10 cm).")
     parser.add_argument("--pixel-uncert", type=float, default=2.0, help="Incerteza en píxeles del patrón (default: 2.0 px).")
     parser.add_argument("--real-uncert", type=float, default=0.002, help="Incerteza instrumental de la regla en metros (default: 0.002 m).")
     parser.add_argument("--mode", choices=["hsv", "yolo"], default="hsv", help="Método de tracking: 'hsv' o 'yolo' (default: hsv).")
@@ -55,13 +55,22 @@ def main():
 
     # 1. Calibración espacial
     print("\n[1/5] Calibración espacial...")
-    scale, sigma_scale = calculate_scale(
-        pixel_distance=args.pixel_dist,
-        real_distance_meters=args.real_dist,
-        pixel_uncertainty=args.pixel_uncert,
-        real_uncertainty_meters=args.real_uncert,
-    )
-    print(f"      Factor de escala S = ({scale:.2f} ± {sigma_scale:.2f}) px/m")
+    if args.pixel_dist is not None:
+        scale, sigma_scale = calculate_scale(
+            pixel_distance=args.pixel_dist,
+            real_distance_meters=args.real_dist,
+            pixel_uncertainty=args.pixel_uncert,
+            real_uncertainty_meters=args.real_uncert,
+        )
+        print(f"      Factor de escala S = ({scale:.2f} ± {sigma_scale:.2f}) px/m (Manual: {args.pixel_dist:.1f} px)")
+    else:
+        print("      Modo semi-automático (Opción 2: 2 clicks sobre el patrón conocido)...")
+        scale, sigma_scale, px_dist = calibrate_scale_interactive(
+            video_path=args.video,
+            real_distance_meters=args.real_dist,
+            pixel_uncertainty=args.pixel_uncert,
+            real_uncertainty_meters=args.real_uncert,
+        )
 
     # 2. Tracking
     color_desc = f"{args.color.upper()}" if args.mode == "hsv" else "YOLO"

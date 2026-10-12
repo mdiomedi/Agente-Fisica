@@ -43,23 +43,28 @@ data/videos/video_laboratorio_grupo12.mp4
 #### Paso 2: Calibración Espacial (Píxeles a Metros con Incerteza)
 Abrir el primer frame del video para medir la longitud en píxeles del patrón conocido (ej: una regla de $0.30$ m):
 
+##### Modo Recomendado: Calibración Semi-Automática (2 clicks con mouse)
+El agente abre el primer cuadro del video. Solo hacés click en los dos extremos del papel/patrón (ej. 10 cm = 0.10 m) y presionar ENTER:
+
+```python
+from src.calibration import calibrate_scale_interactive
+
+# Abre la ventana, hacés 2 clicks y calcula píxeles y escala automáticamente
+scale, sigma_scale, pixel_dist = calibrate_scale_interactive(
+    video_path="data/videos/video_laboratorio_grupo12.mp4",
+    real_distance_meters=0.10  # 10 cm en metros
+)
+```
+
+##### Modo Manual Alternativo:
+Si ya conocés la cantidad de píxeles:
 ```python
 from src.calibration import calculate_scale
 
-# Ejemplo: Una regla de 30 cm (0.30 m +- 2 mm) mide 384 px (+- 2 px) en la imagen
-pixel_dist = 384.0            # Píxeles medidos en la imagen
-real_dist_m = 0.30            # Longitud real del patrón en metros
-pixel_uncert = 2.0            # Incerteza de marcación en píxeles
-real_uncert_m = 0.002         # Incerteza de la regla (+- 2 mm)
-
 scale, sigma_scale = calculate_scale(
-    pixel_distance=pixel_dist,
-    real_distance_meters=real_dist_m,
-    pixel_uncertainty=pixel_uncert,
-    real_uncertainty_meters=real_uncert_m
+    pixel_distance=150.0,
+    real_distance_meters=0.10
 )
-
-print(f"Escala calculada: S = ({scale:.2f} +- {sigma_scale:.2f}) px/m")
 ```
 
 ---

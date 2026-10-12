@@ -2,7 +2,9 @@
 Módulo de Calibración Espacial, Temporal y Ajuste Geométrico del Centro de Giro.
 """
 
-from typing import Tuple, Dict, Any
+from typing import Tuple, Dict, Any, List, Optional
+import os
+import cv2
 import numpy as np
 
 
@@ -40,6 +42,141 @@ def calculate_scale(
     sigma_scale = scale * np.sqrt(rel_error_sq)
 
     return float(scale), float(sigma_scale)
+
+
+def calibrate_scale_interactive(
+    video_path: str,
+    real_distance_meters: float,
+    frame_index: int = 0,
+    pixel_uncertainty: float = 2.0,
+    real_uncertainty_meters: float = 0.002,
+) -> Tuple[float, float, float]:
+    """
+    Opción 2: Calibración interactiva semi-automática (2 clicks con el mouse).
+    Abre una ventana con el cuadro de calibración del video para hacer click
+    en los dos extremos del patrón conocido (ej: papel de 10 cm, regla).
+
+    Calcula automáticamente la distancia euclídea en píxeles, la escala S (px/m) y su incerteza.
+
+    Retorna:
+        scale_px_per_m: Factor de escala (px/m).
+        sigma_scale: Incerteza propagada (px/m).
+        pixel_distance: Distancia medida entre ambos clicks (px).
+    """
+    if not os.path.exists(video_path):
+        raise FileNotFoundError(f"Video no encontrado: {video_path}")
+
+    cap = cv2.VideoCapture(video_path)
+    if not cap.isOpened():
+        raise RuntimeError(f"No se pudo abrir el video: {video_path}")
+
+    cap.set(cv2.CAP_PROP_POS_FRAMES, frame_index)
+    ret, frame = cap.read()
+    cap.release()
+
+    if not ret or frame is None:
+        raise RuntimeError(f"No se pudo extraer el cuadro {frame_index} para calibrar.")
+
+    points: List[Tuple[int, int]] = []
+
+    def on_mouse(event, x, y, flags, param):
+        if event == cv2.EVENT_LBUTTONDOWN and len(points) < 2:
+            points.append((int(x), int(y)))
+
+    # 1. Intentar interfaz OpenCV interactiva
+    use_cv2_gui = False
+    try:
+        win_title = "Calibracion (2 clicks en los extremos del patron) - Enter para confirmar, R para reiniciar"
+        cv2.namedWindow(win_title, cv2.WINDOW_NORMAL)
+        cv2.setMouseCallback(win_title, on_mouse)
+        use_cv2_gui = True
+
+        print("\n" + "=" * 65)
+        print(" 🎯 MODO DE CALIBRACIÓN INTERACTIVA (2 CLICKS)")
+        print(f" Haz click en los dos extremos del patrón de {real_distance_meters:.2f} m.")
+        print(" Presiona ENTER o ESPACIO para confirmar | 'r' para reiniciar.")
+        print("=" * 65 + "\n")
+
+        while True:
+            canvas = frame.copy()
+            # Instrucciones en pantalla
+            info_1 = f"Clicks: {len(points)}/2 | Patron real: {real_distance_meters:.2f} m"
+            info_2 = "ENTER: Confirmar | 'r': Reiniciar | 'q': Cancelar"
+            cv2.rectangle(canvas, (10, 10), (700, 75), (0, 0, 0), -1)
+            cv2.putText(canvas, info_1, (20, 38), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
+            cv2.putText(canvas, info_2, (20, 65), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
+
+            for idx, pt in enumerate(points):
+                cv2.circle(canvas, pt, 6, (0, 0, 255), -1)
+                cv2.putText(canvas, f"P{idx+1}", (pt[0] + 8, pt[1] - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
+
+            if len(points) == 2:
+                cv2.line(canvas, points[0], points[1], (0, 255, 0), 2)
+                d_px = float(np.hypot(points[1][0] - points[0][0], points[1][1] - points[0][1]))
+                mid_x = (points[0][0] + points[1][0]) // 2
+                mid_y = (points[0][1] + points[1][1]) // 2 - 10
+                cv2.putText(canvas, f"{d_px:.1f} px", (mid_x, mid_y), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 255, 255), 2)
+
+            cv2.imshow(win_title, canvas)
+            key = cv2.waitKey(30) & 0xFF
+
+            if key in [13, 32]:  # Enter o Espacio
+                if len(points) == 2:
+                    break
+                else:
+                    print("⚠️ Por favor marca los 2 puntos antes de confirmar.")
+            elif key == ord("r"):
+                points.clear()
+            elif key in [27, ord("q")]:  # Esc o q
+                cv2.destroyAllWindows()
+                raise KeyboardInterrupt("Calibración cancelada.")
+
+        cv2.destroyAllWindows()
+    except Exception as e:
+        if isinstance(e, KeyboardInterrupt):
+            raise
+        # Si falla OpenCV GUI (entorno headless / sin display X11)
+        use_cv2_gui = False
+
+    # 2. Fallback con Matplotlib ginput si OpenCV GUI no estuvo disponible
+    if len(points) < 2 and not use_cv2_gui:
+        try:
+            import matplotlib.pyplot as plt
+
+            fig, ax = plt.subplots(figsize=(11, 7))
+            ax.imshow(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+            ax.set_title(
+                f"Calibración (2 Clicks): Haz click en los 2 extremos del patrón ({real_distance_meters:.2f} m)",
+                fontweight="bold",
+            )
+            plt.tight_layout()
+            pts = plt.ginput(2, timeout=60)
+            plt.close(fig)
+            if len(pts) == 2:
+                points = [(int(round(p[0])), int(round(p[1]))) for p in pts]
+        except Exception:
+            pass
+
+    if len(points) < 2:
+        raise RuntimeError(
+            "No se pudieron registrar los 2 puntos de calibración interactiva. "
+            "Si estás en un servidor remoto sin entorno gráfico, especifica '--pixel-dist' manualmente."
+        )
+
+    p1, p2 = points[0], points[1]
+    pixel_distance = float(np.hypot(p2[0] - p1[0], p2[1] - p1[1]))
+    scale, sigma_scale = calculate_scale(
+        pixel_distance=pixel_distance,
+        real_distance_meters=real_distance_meters,
+        pixel_uncertainty=pixel_uncertainty,
+        real_uncertainty_meters=real_uncertainty_meters,
+    )
+
+    print(f"✓ Puntos seleccionados: P1={p1}, P2={p2}")
+    print(f"✓ Distancia medida: {pixel_distance:.2f} px")
+    print(f"✓ Escala calculada: S = ({scale:.2f} ± {sigma_scale:.2f}) px/m")
+
+    return float(scale), float(sigma_scale), float(pixel_distance)
 
 
 def fit_circle_kasa(
@@ -85,13 +222,6 @@ def check_perspective_distortion(
 
     Calcula la variación del radio respecto al ángulo polar theta y estima si la
     trayectoria es circular o elíptica (indicando inclinación de la cámara).
-
-    Retorna un diccionario con:
-        - 'is_perspective_valid': booleano (True si el radio es suficientemente constante).
-        - 'r_min', 'r_max': radios mínimo y máximo observados.
-        - 'ellipticity_ratio': r_min / r_max (cercano a 1.0 para círculo perfecto).
-        - 'eccentricity': excentricidad de la trayectoria (0 para círculo).
-        - 'warning_message': mensaje con recomendación para el reporte.
     """
     radii = np.sqrt((x - xc) ** 2 + (y - yc) ** 2)
     r_mean = np.mean(radii)
