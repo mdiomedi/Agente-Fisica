@@ -34,12 +34,28 @@ htmlcov/
 # Environment variables
 .env
 
-# macOS
+# OS artifacts
 .DS_Store
+Thumbs.db
 
-# Archivos multimedia y carpetas de datos (evitar binarios pesados en el repositorio)
+# Model weights
+*.pt
+*.onnx
+
+# Archivos multimedia y videos (crudos y anotados)
 *.mp4
-data/videos/*
-!data/videos/.gitkeep
+*.avi
+*.mov
+*.mkv
+*.webm
+
+# Carpetas de datos y salidas generadas (evitar binarios pesados e inconsistencias)
+output/
 data/output/*
 !data/output/.gitkeep
+
+data/videos/*
+!data/videos/.gitkeep
+!data/videos/uploads/
+data/videos/uploads/*
+!data/videos/uploads/.gitkeep
