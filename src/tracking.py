@@ -1,6 +1,7 @@
 """
 Módulo de Detección y Seguimiento (Tracking) Offline para Video Pregrabado.
-Soporta detección sub-píxel por color/contorno HSV y tracking con YOLO (Ultralytics).
+Soporta detección sub-píxel por color/contorno HSV (con soporte para rojo circular y presets)
+y tracking con YOLO (Ultralytics).
 """
 
 from typing import Tuple, Optional, Dict, Any, List
@@ -10,11 +11,42 @@ import numpy as np
 import pandas as pd
 
 
+def get_color_mask(
+    hsv: np.ndarray,
+    color_preset: Optional[str] = None,
+    hsv_lower: Optional[np.ndarray] = None,
+    hsv_upper: Optional[np.ndarray] = None,
+) -> np.ndarray:
+    """
+    Genera la máscara binaria en el espacio HSV.
+    Maneja el caso especial del ROJO que envuelve el círculo de matices (0-12 y 165-180).
+    """
+    preset = color_preset.lower() if color_preset else None
+
+    if preset == "red":
+        # En OpenCV HSV, el rojo está partido en dos extremos: [0, 12] y [165, 180]
+        mask1 = cv2.inRange(hsv, np.array([0, 70, 50], dtype=np.uint8), np.array([12, 255, 255], dtype=np.uint8))
+        mask2 = cv2.inRange(hsv, np.array([165, 70, 50], dtype=np.uint8), np.array([180, 255, 255], dtype=np.uint8))
+        return cv2.bitwise_or(mask1, mask2)
+    elif preset == "orange":
+        return cv2.inRange(hsv, np.array([10, 100, 100], dtype=np.uint8), np.array([28, 255, 255], dtype=np.uint8))
+    elif preset == "green":
+        return cv2.inRange(hsv, np.array([35, 70, 70], dtype=np.uint8), np.array([85, 255, 255], dtype=np.uint8))
+    elif preset == "blue":
+        return cv2.inRange(hsv, np.array([95, 80, 80], dtype=np.uint8), np.array([130, 255, 255], dtype=np.uint8))
+    elif hsv_lower is not None and hsv_upper is not None:
+        return cv2.inRange(hsv, hsv_lower, hsv_upper)
+    else:
+        # Default de compatibilidad: naranja / amarillo brillante
+        return cv2.inRange(hsv, np.array([10, 100, 100], dtype=np.uint8), np.array([35, 255, 255], dtype=np.uint8))
+
+
 def detect_marker_hsv(
     frame: np.ndarray,
-    hsv_lower: np.ndarray,
-    hsv_upper: np.ndarray,
-    min_area: float = 15.0,
+    hsv_lower: Optional[np.ndarray] = None,
+    hsv_upper: Optional[np.ndarray] = None,
+    color_preset: Optional[str] = None,
+    min_area: float = 12.0,
     max_area: float = 50000.0,
 ) -> Optional[Tuple[float, float, float, float]]:
     """
@@ -24,7 +56,7 @@ def detect_marker_hsv(
         (cx, cy, area, sigma_px) si se detecta un objeto válido, o None si no.
     """
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-    mask = cv2.inRange(hsv, hsv_lower, hsv_upper)
+    mask = get_color_mask(hsv, color_preset=color_preset, hsv_lower=hsv_lower, hsv_upper=hsv_upper)
 
     # Limpieza morfológica para eliminar ruido
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
@@ -40,7 +72,7 @@ def detect_marker_hsv(
     if not valid_contours:
         return None
 
-    # Tomar el contorno más grande (o más circular)
+    # Tomar el contorno más grande (o más contrastado)
     largest_contour = max(valid_contours, key=cv2.contourArea)
     area = cv2.contourArea(largest_contour)
     m = cv2.moments(largest_contour)
@@ -53,7 +85,6 @@ def detect_marker_hsv(
     cy = m["m01"] / m["m00"]
 
     # Incerteza espacial estimada basada en el radio equivalente del contorno
-    # Para un punto bien definido, la incerteza del centroide es aprox 0.5 a 1.5 px
     equiv_radius = np.sqrt(area / np.pi)
     sigma_px = max(1.0, 0.15 * equiv_radius)
 
@@ -94,21 +125,21 @@ class VideoTracker:
 
     def process_with_hsv(
         self,
-        hsv_lower: Tuple[int, int, int] = (15, 120, 120),  # Naranja / amarillo por defecto
-        hsv_upper: Tuple[int, int, int] = (35, 255, 255),
+        hsv_lower: Optional[Tuple[int, int, int]] = None,
+        hsv_upper: Optional[Tuple[int, int, int]] = None,
+        color_preset: Optional[str] = None,
+        min_area: float = 12.0,
         max_frames: Optional[int] = None,
     ) -> pd.DataFrame:
         """
         Procesa el video cuadro a cuadro usando detección de color HSV.
-
-        Retorna un DataFrame con columnas:
-        [frame, t, x_px, y_px, sigma_px, x, y, sigma_x, sigma_y]
+        Si color_preset='red', aplica automáticamente la máscara doble de rojo.
         """
         cap = cv2.VideoCapture(self.video_path)
         records: List[Dict[str, Any]] = []
 
-        lower = np.array(hsv_lower, dtype=np.uint8)
-        upper = np.array(hsv_upper, dtype=np.uint8)
+        lower = np.array(hsv_lower, dtype=np.uint8) if hsv_lower is not None else None
+        upper = np.array(hsv_upper, dtype=np.uint8) if hsv_upper is not None else None
 
         frame_idx = 0
         dt = 1.0 / self.fps
@@ -118,17 +149,20 @@ class VideoTracker:
             if not ret or (max_frames is not None and frame_idx >= max_frames):
                 break
 
-            det = detect_marker_hsv(frame, lower, upper)
+            det = detect_marker_hsv(
+                frame=frame,
+                hsv_lower=lower,
+                hsv_upper=upper,
+                color_preset=color_preset,
+                min_area=min_area,
+            )
             t = frame_idx * dt
 
             if det is not None:
                 cx, cy, area, sigma_px = det
-                # Coordenadas en metros (origen en centro de imagen por defecto, ajustable)
-                # Notar que invertimos el eje Y para coordenadas cartesianas estándar (arriba positivo)
                 x_m = cx / self.scale
                 y_m = (self.height - cy) / self.scale
 
-                # Incerteza propagada: sigma_x^2 = (sigma_px / S)^2 + (x_px * sigma_S / S^2)^2
                 sigma_x_m = np.sqrt(
                     (sigma_px / self.scale) ** 2
                     + ((cx * self.sigma_scale) / (self.scale**2)) ** 2
@@ -153,9 +187,7 @@ class VideoTracker:
             frame_idx += 1
 
         cap.release()
-
-        df = pd.DataFrame(records)
-        return df
+        return pd.DataFrame(records)
 
     def process_with_yolo(
         self,
@@ -165,7 +197,7 @@ class VideoTracker:
         max_frames: Optional[int] = None,
     ) -> pd.DataFrame:
         """
-        Procesa el video utilizando un modelo YOLO de Ultralytics con aceleración GPU (CUDA si está disponible).
+        Procesa el video utilizando un modelo YOLO de Ultralytics con aceleración GPU.
         """
         try:
             from ultralytics import YOLO
@@ -186,7 +218,6 @@ class VideoTracker:
             if not ret or (max_frames is not None and frame_idx >= max_frames):
                 break
 
-            # Inferencia con tracking
             results = model.track(
                 frame,
                 persist=True,
@@ -197,7 +228,6 @@ class VideoTracker:
 
             t = frame_idx * dt
             if results and len(results[0].boxes) > 0:
-                # Seleccionar la caja de mayor confianza o primer track válido
                 box = results[0].boxes[0]
                 xyxy = box.xyxy[0].cpu().numpy()
                 cx = float((xyxy[0] + xyxy[2]) / 2.0)

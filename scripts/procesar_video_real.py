@@ -31,8 +31,9 @@ def parse_args():
     parser.add_argument("--pixel-uncert", type=float, default=2.0, help="Incerteza en píxeles del patrón (default: 2.0 px).")
     parser.add_argument("--real-uncert", type=float, default=0.002, help="Incerteza instrumental de la regla en metros (default: 0.002 m).")
     parser.add_argument("--mode", choices=["hsv", "yolo"], default="hsv", help="Método de tracking: 'hsv' o 'yolo' (default: hsv).")
-    parser.add_argument("--hsv-lower", nargs=3, type=int, default=[10, 100, 100], help="Límite inferior HSV: H S V (default: 10 100 100).")
-    parser.add_argument("--hsv-upper", nargs=3, type=int, default=[35, 255, 255], help="Límite superior HSV: H S V (default: 35 255 255).")
+    parser.add_argument("--color", choices=["red", "orange", "green", "blue", "custom"], default="red", help="Color de la marca giratoria: 'red' (por defecto), 'orange', 'green', 'blue' o 'custom'.")
+    parser.add_argument("--hsv-lower", nargs=3, type=int, default=[10, 100, 100], help="Límite inferior HSV: H S V (solo con --color custom).")
+    parser.add_argument("--hsv-upper", nargs=3, type=int, default=[35, 255, 255], help="Límite superior HSV: H S V (solo con --color custom).")
     parser.add_argument("--tracker-file", type=str, default=None, help="Ruta opcional a archivo exportado por Tracker (Línea II).")
     parser.add_argument("--output-dir", type=str, default="data/output", help="Directorio para guardar resultados (default: data/output).")
     return parser.parse_args()
@@ -63,15 +64,21 @@ def main():
     print(f"      Factor de escala S = ({scale:.2f} ± {sigma_scale:.2f}) px/m")
 
     # 2. Tracking
-    print(f"\n[2/5] Ejecutando tracking (Modo: {args.mode.upper()})...")
+    color_desc = f"{args.color.upper()}" if args.mode == "hsv" else "YOLO"
+    print(f"\n[2/5] Ejecutando tracking (Modo: {args.mode.upper()} | Color: {color_desc})...")
     tracker = VideoTracker(video_path=args.video, scale_px_per_m=scale, sigma_scale=sigma_scale)
     print(f"      Video: {tracker.width}x{tracker.height} @ {tracker.fps:.2f} FPS ({tracker.total_frames} cuadros)")
 
     if args.mode == "hsv":
-        df_pos = tracker.process_with_hsv(
-            hsv_lower=tuple(args.hsv_lower),
-            hsv_upper=tuple(args.hsv_upper),
-        )
+        if args.color == "custom":
+            df_pos = tracker.process_with_hsv(
+                hsv_lower=tuple(args.hsv_lower),
+                hsv_upper=tuple(args.hsv_upper),
+            )
+        else:
+            df_pos = tracker.process_with_hsv(
+                color_preset=args.color,
+            )
     else:
         df_pos = tracker.process_with_yolo(conf_threshold=0.30)
 
