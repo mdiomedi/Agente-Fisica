@@ -1,0 +1,239 @@
+"""
+Módulo de Visualización Gráfica y Renderizado de Video con Overlay Cinemático Vectorial.
+"""
+
+from typing import Optional, Dict, Any
+import os
+import cv2
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+
+
+def plot_kinematics_dashboard(
+    df: pd.DataFrame,
+    xc: float,
+    yc: float,
+    fit_result: Optional[Dict[str, Any]] = None,
+    save_path: Optional[str] = None,
+) -> plt.Figure:
+    """
+    Genera un panel de 6 gráficos de alta resolución con las magnitudes cinemáticas:
+    1. Trayectoria (x, y) con círculo y centro ajustados.
+    2. Radio R(t) vs tiempo (control de perspectiva).
+    3. Posición angular theta(t) vs tiempo con ajuste por cuadrados mínimos.
+    4. Velocidad angular omega(t) cruda vs filtrada.
+    5. Aceleración centrípeta: derivada vs formula cinematica omega^2 * R.
+    6. Discrepancia residual de la aceleración centrípeta.
+    """
+    fig, axes = plt.subplots(3, 2, figsize=(15, 16))
+    plt.subplots_adjust(hspace=0.35, wspace=0.25)
+
+    t = df["t"].values
+
+    # 1. Trayectoria espacial (x, y)
+    ax1 = axes[0, 0]
+    ax1.plot(df["x"], df["y"], "b.", markersize=3, alpha=0.5, label="Posición medida")
+    ax1.plot(df["x_filt"], df["y_filt"], "b-", linewidth=2, label="Trayectoria filtrada")
+    ax1.plot(xc, yc, "ro", markersize=8, label=f"Centro ({xc:.3f}, {yc:.3f}) m")
+
+    # Dibujar círculo teórico
+    r_mean = float(np.mean(df["r"]))
+    angles = np.linspace(0, 2 * np.pi, 200)
+    circle_x = xc + r_mean * np.cos(angles)
+    circle_y = yc + r_mean * np.sin(angles)
+    ax1.plot(circle_x, circle_y, "r--", linewidth=1.5, label=f"Círculo ajustado (R={r_mean:.3f} m)")
+
+    ax1.set_xlabel("x [m]")
+    ax1.set_ylabel("y [m]")
+    ax1.set_title("1. Trayectoria en el Plano (x, y)", fontweight="bold")
+    ax1.set_aspect("equal", "datalim")
+    ax1.grid(True, linestyle="--", alpha=0.6)
+    ax1.legend(loc="upper right", fontsize=9)
+
+    # 2. Radio instantáneo R(t) (Chequeo de perspectiva)
+    ax2 = axes[0, 1]
+    ax2.plot(t, df["r"], "b-", linewidth=1.5, label="R(t) medido")
+    ax2.axhline(r_mean, color="r", linestyle="--", label=f"R medio = {r_mean:.4f} m")
+    ax2.fill_between(
+        t,
+        r_mean - np.std(df["r"]),
+        r_mean + np.std(df["r"]),
+        color="red",
+        alpha=0.15,
+        label=f"+-1 sigma ({np.std(df['r']):.4f} m)",
+    )
+    ax2.set_xlabel("Tiempo t [s]")
+    ax2.set_ylabel("Radio R [m]")
+    ax2.set_title("2. Constancia del Radio R(t) (Chequeo de Perspectiva)", fontweight="bold")
+    ax2.grid(True, linestyle="--", alpha=0.6)
+    ax2.legend(loc="upper right", fontsize=9)
+
+    # 3. Ángulo polar theta(t) y ajuste
+    ax3 = axes[1, 0]
+    ax3.plot(t, df["theta"], "k.", markersize=2, alpha=0.4, label="theta(t) desenrollado")
+    ax3.plot(t, df["theta_filt"], "b-", linewidth=1.8, label="theta(t) filtrado")
+
+    if fit_result:
+        if fit_result.get("model") == "MCU (Lineal)":
+            th0 = fit_result["theta_0"]
+            w = fit_result["omega"]
+            ax3.plot(
+                t,
+                th0 + w * t,
+                "r--",
+                linewidth=2,
+                label=f"Ajuste MCU: w = {w:.3f} +- {fit_result['sigma_omega']:.3f} rad/s",
+            )
+        elif fit_result.get("model") == "MCUV (Parabólico)":
+            th0 = fit_result["theta_0"]
+            w0 = fit_result["omega_0"]
+            a = fit_result["alpha"]
+            ax3.plot(
+                t,
+                th0 + w0 * t + 0.5 * a * (t**2),
+                "r--",
+                linewidth=2,
+                label=f"Ajuste MCUV: a = {a:.3f} rad/s²",
+            )
+
+    ax3.set_xlabel("Tiempo t [s]")
+    ax3.set_ylabel("Ángulo theta [rad]")
+    ax3.set_title("3. Posición Angular theta(t) vs. Tiempo", fontweight="bold")
+    ax3.grid(True, linestyle="--", alpha=0.6)
+    ax3.legend(loc="upper left", fontsize=9)
+
+    # 4. Velocidad angular omega(t)
+    ax4 = axes[1, 1]
+    ax4.plot(t, df["omega_raw"], "gray", alpha=0.4, linewidth=1, label="omega crudo")
+    ax4.plot(t, df["omega_filt"], "b-", linewidth=2, label="omega filtrado (Savitzky-Golay)")
+    ax4.set_xlabel("Tiempo t [s]")
+    ax4.set_ylabel("Velocidad angular omega [rad/s]")
+    ax4.set_title("4. Velocidad Angular omega(t)", fontweight="bold")
+    ax4.grid(True, linestyle="--", alpha=0.6)
+    ax4.legend(loc="upper right", fontsize=9)
+
+    # 5. Aceleración centrípeta: Derivada vs. Cinemática
+    ax5 = axes[2, 0]
+    ax5.plot(t, df["a_centripeta_derivada"], "r-", linewidth=1.8, label="a_n (Proyección derivada cartesiana)")
+    ax5.plot(t, df["a_centripeta_cinematica"], "g--", linewidth=1.8, label="a_n = omega^2 * R (Cinemática)")
+    ax5.set_xlabel("Tiempo t [s]")
+    ax5.set_ylabel("Aceleración centrípeta a_n [m/s²]")
+    ax5.set_title("5. Contraste Físico: a_n(derivada) vs. omega²·R", fontweight="bold")
+    ax5.grid(True, linestyle="--", alpha=0.6)
+    ax5.legend(loc="upper right", fontsize=9)
+
+    # 6. Discrepancia residual a_n
+    ax6 = axes[2, 1]
+    disc = df["discrepancia_an"]
+    ax6.plot(t, disc, "m-", linewidth=1.5, label="Delta a_n = a_n(deriv) - omega²·R")
+    ax6.axhline(0, color="k", linestyle=":", alpha=0.8)
+    ax6.set_xlabel("Tiempo t [s]")
+    ax6.set_ylabel("Error residual [m/s²]")
+    ax6.set_title("6. Residuos del Contraste Físico de Aceleración", fontweight="bold")
+    ax6.grid(True, linestyle="--", alpha=0.6)
+    ax6.legend(loc="upper right", fontsize=9)
+
+    plt.suptitle("Línea III (Grupo 6) - Análisis Cinemático de Movimiento Circular", fontsize=16, fontweight="bold")
+
+    if save_path:
+        os.makedirs(os.path.dirname(save_path), exist_ok=True)
+        fig.savefig(save_path, dpi=300, bbox_inches="tight")
+
+    return fig
+
+
+def render_annotated_video(
+    video_input_path: str,
+    video_output_path: str,
+    df_kinematics: pd.DataFrame,
+    scale_px_per_m: float,
+    xc_px: float,
+    yc_px: float,
+    vector_scale_v: float = 30.0,
+    vector_scale_a: float = 8.0,
+) -> str:
+    """
+    Renderiza un video MP4 anotado con los vectores cinemáticos en tiempo real:
+    - Vector velocidad tangencial (verde).
+    - Vector aceleración centrípeta (rojo).
+    - Trazo de la trayectoria histórica (estela cyan).
+    - Centro de giro marcado (cruz roja).
+    - Panel de telemetría en la parte superior.
+    """
+    cap = cv2.VideoCapture(video_input_path)
+    if not cap.isOpened():
+        raise RuntimeError(f"No se pudo abrir el video: {video_input_path}")
+
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+
+    os.makedirs(os.path.dirname(video_output_path), exist_ok=True)
+    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+    out = cv2.VideoWriter(video_output_path, fourcc, fps, (width, height))
+
+    # Mapear datos por frame
+    records_by_frame = {int(row["frame"]): row for _, row in df_kinematics.iterrows()}
+
+    trail = []
+    frame_idx = 0
+
+    while cap.isOpened():
+        ret, frame = cap.read()
+        if not ret:
+            break
+
+        # Dibujar centro de rotación
+        cx_int, cy_int = int(round(xc_px)), int(round(yc_px))
+        cv2.drawMarker(frame, (cx_int, cy_int), (0, 0, 255), cv2.MARKER_CROSS, 20, 2)
+
+        if frame_idx in records_by_frame:
+            row = records_by_frame[frame_idx]
+            px = int(round(row["x_px"]))
+            py = int(round(row["y_px"]))
+
+            # Estela de trayectoria
+            trail.append((px, py))
+            if len(trail) > 60:
+                trail.pop(0)
+
+            for i in range(1, len(trail)):
+                cv2.line(frame, trail[i - 1], trail[i], (255, 255, 0), 2)
+
+            # Punto actual
+            cv2.circle(frame, (px, py), 6, (0, 165, 255), -1)
+
+            # Vector velocidad tangencial (verde)
+            vx_filt = row.get("vx_filt", 0.0)
+            vy_filt = row.get("vy_filt", 0.0)
+            # En OpenCV y crece hacia abajo, vy_filt cartesiano fue calculado con y cartesiano invertido
+            vx_px = vx_filt * scale_px_per_m * (vector_scale_v / 100.0)
+            vy_px = -vy_filt * scale_px_per_m * (vector_scale_v / 100.0)
+            tip_v = (int(round(px + vx_px)), int(round(py + vy_px)))
+            cv2.arrowedLine(frame, (px, py), tip_v, (0, 255, 0), 3, tipLength=0.2)
+
+            # Vector aceleración centrípeta (rojo)
+            an_val = row.get("a_centripeta_cinematica", 0.0)
+            un_x = row.get("un_x", 0.0)
+            un_y = row.get("un_y", 0.0)
+            ax_px = an_val * un_x * scale_px_per_m * (vector_scale_a / 100.0)
+            ay_px = -an_val * un_y * scale_px_per_m * (vector_scale_a / 100.0)
+            tip_a = (int(round(px + ax_px)), int(round(py + ay_px)))
+            cv2.arrowedLine(frame, (px, py), tip_a, (0, 0, 255), 3, tipLength=0.2)
+
+            # Telemetría HUD en pantalla
+            hud_text_1 = f"t: {row['t']:.2f} s | theta: {row.get('theta', 0.0):.2f} rad | omega: {row.get('omega_filt', 0.0):.2f} rad/s"
+            hud_text_2 = f"v_t: {row.get('v_tangencial', 0.0):.2f} m/s | a_n: {an_val:.2f} m/s2 | R: {row.get('r', 0.0):.3f} m"
+            
+            # Fondo semitransparente para el HUD
+            cv2.rectangle(frame, (10, 10), (width - 10, 80), (0, 0, 0), -1)
+            cv2.putText(frame, hud_text_1, (20, 38), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2)
+            cv2.putText(frame, hud_text_2, (20, 68), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 255, 255), 2)
+
+        out.write(frame)
+        frame_idx += 1
+
+    cap.release()
+    out.release()
+    return video_output_path
