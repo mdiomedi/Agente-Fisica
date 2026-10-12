@@ -36,3 +36,10 @@ htmlcov/
 
 # macOS
 .DS_Store
+
+# Archivos multimedia y carpetas de datos (evitar binarios pesados en el repositorio)
+*.mp4
+data/videos/*
+!data/videos/.gitkeep
+data/output/*
+!data/output/.gitkeep

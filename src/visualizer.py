@@ -1,5 +1,6 @@
 """
 Módulo de Visualización Gráfica y Renderizado de Video con Overlay Cinemático Vectorial.
+Soporta tanto movimientos 1D/2D simples (pelota cayendo / caída libre) como movimiento circular.
 """
 
 from typing import Optional, Dict, Any
@@ -10,6 +11,185 @@ import pandas as pd
 import matplotlib.pyplot as plt
 
 
+def plot_free_fall_dashboard(
+    df: pd.DataFrame,
+    fit_result: Optional[Dict[str, Any]] = None,
+    save_path: Optional[str] = None,
+) -> plt.Figure:
+    """
+    Genera un panel de 4 gráficos para familiarización con cinemática 1D/2D (Pelota cayendo):
+    1. Altura y(t) vs tiempo con curva de ajuste cuadrático (g +- sigma_g).
+    2. Velocidad vertical vy(t): cruda vs. filtrada vs. recta del ajuste.
+    3. Aceleración vertical ay(t): cruda vs. filtrada vs. valor teórico -g (demostración de ruido).
+    4. Trayectoria en el plano (x, y) confirmando movimiento vertical puro (x ~ cte).
+    """
+    fig, axes = plt.subplots(2, 2, figsize=(14, 11))
+    plt.subplots_adjust(hspace=0.3, wspace=0.25)
+
+    t = df["t"].values
+    y = df["y"].values
+    y_filt = df["y_filt"].values
+
+    # 1. Posición y(t) vs t
+    ax1 = axes[0, 0]
+    ax1.plot(t, y, "b.", markersize=4, alpha=0.6, label="y medido (crudo)")
+    ax1.plot(t, y_filt, "b-", linewidth=2, label="y filtrado (Savitzky-Golay)")
+
+    if fit_result:
+        y0 = fit_result["y_0"]
+        v0 = fit_result["v_0"]
+        g = fit_result["g"]
+        sig_g = fit_result["sigma_g"]
+        y_fit_vals = y0 + v0 * t - 0.5 * g * (t**2)
+        ax1.plot(
+            t,
+            y_fit_vals,
+            "r--",
+            linewidth=2,
+            label=f"Ajuste MRUV: g = ({g:.2f} +- {sig_g:.2f}) m/s² (R²={fit_result['r_squared']:.4f})",
+        )
+
+    ax1.set_xlabel("Tiempo t [s]")
+    ax1.set_ylabel("Posición vertical y [m]")
+    ax1.set_title("1. Altura y(t) vs. Tiempo (Pelota Cayendo)", fontweight="bold")
+    ax1.grid(True, linestyle="--", alpha=0.6)
+    ax1.legend(loc="upper right", fontsize=9)
+
+    # 2. Velocidad vy(t) vs t
+    ax2 = axes[0, 1]
+    ax2.plot(t, df["vy_raw"], "gray", alpha=0.45, linewidth=1, label="vy cruda (diferencias finitas)")
+    ax2.plot(t, df["vy_filt"], "g-", linewidth=2, label="vy filtrada")
+
+    if fit_result:
+        v0 = fit_result["v_0"]
+        g = fit_result["g"]
+        ax2.plot(t, v0 - g * t, "r--", linewidth=1.8, label=f"Recta v(t) = v₀ - g·t")
+
+    ax2.set_xlabel("Tiempo t [s]")
+    ax2.set_ylabel("Velocidad vertical vy [m/s]")
+    ax2.set_title("2. Velocidad Vertical vy(t) vs. Tiempo", fontweight="bold")
+    ax2.grid(True, linestyle="--", alpha=0.6)
+    ax2.legend(loc="lower left", fontsize=9)
+
+    # 3. Aceleración ay(t) vs t (Efecto del ruido de derivación)
+    ax3 = axes[1, 0]
+    ax3.plot(t, df["ay_raw"], "gray", alpha=0.35, linewidth=1, label="ay cruda (ruido de cuantización)")
+    ax3.plot(t, df["ay_filt"], "m-", linewidth=2, label="ay filtrada")
+    ax3.axhline(-9.80665, color="k", linestyle=":", linewidth=2, label="g estándar (-9.81 m/s²)")
+
+    if fit_result:
+        g = fit_result["g"]
+        ax3.axhline(-g, color="r", linestyle="--", linewidth=1.5, label=f"-g ajustado ({-g:.2f} m/s²)")
+
+    ax3.set_xlabel("Tiempo t [s]")
+    ax3.set_ylabel("Aceleración vertical ay [m/s²]")
+    ax3.set_title("3. Aceleración ay(t) y Demostración de Ruido", fontweight="bold")
+    ax3.grid(True, linestyle="--", alpha=0.6)
+    ax3.legend(loc="lower right", fontsize=9)
+
+    # 4. Trayectoria espacial (x, y)
+    ax4 = axes[1, 1]
+    ax4.plot(df["x"], df["y"], "bo", markersize=3, alpha=0.5, label="Posiciones medidas")
+    ax4.plot(df["x_filt"], df["y_filt"], "b-", linewidth=1.8, label="Trayectoria filtrada")
+    x_mean = float(np.mean(df["x"]))
+    ax4.axvline(x_mean, color="gray", linestyle=":", label=f"x medio = {x_mean:.3f} m")
+
+    ax4.set_xlabel("Posición horizontal x [m]")
+    ax4.set_ylabel("Posición vertical y [m]")
+    ax4.set_title("4. Trayectoria Espacial en el Plano (x, y)", fontweight="bold")
+    ax4.grid(True, linestyle="--", alpha=0.6)
+    ax4.legend(loc="upper right", fontsize=9)
+
+    plt.suptitle("Familiarización de Cinemática: Análisis de Caída Libre (1D/2D)", fontsize=16, fontweight="bold")
+
+    if save_path:
+        os.makedirs(os.path.dirname(save_path), exist_ok=True)
+        fig.savefig(save_path, dpi=300, bbox_inches="tight")
+
+    return fig
+
+
+def render_annotated_video_cartesian(
+    video_input_path: str,
+    video_output_path: str,
+    df_kinematics: pd.DataFrame,
+    scale_px_per_m: float,
+    vector_scale_v: float = 25.0,
+    vector_scale_a: float = 6.0,
+) -> str:
+    """
+    Renderiza un video MP4 anotado para caída libre / movimiento 1D-2D:
+    - Trazo de la trayectoria histórica (cyan).
+    - Vector velocidad v(t) (verde).
+    - Vector aceleración a(t) (rojo).
+    - HUD con tiempo t, posición y, vy y ay.
+    """
+    cap = cv2.VideoCapture(video_input_path)
+    if not cap.isOpened():
+        raise RuntimeError(f"No se pudo abrir el video: {video_input_path}")
+
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+
+    os.makedirs(os.path.dirname(video_output_path), exist_ok=True)
+    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+    out = cv2.VideoWriter(video_output_path, fourcc, fps, (width, height))
+
+    records_by_frame = {int(row["frame"]): row for _, row in df_kinematics.iterrows()}
+    trail = []
+    frame_idx = 0
+
+    while cap.isOpened():
+        ret, frame = cap.read()
+        if not ret:
+            break
+
+        if frame_idx in records_by_frame:
+            row = records_by_frame[frame_idx]
+            px = int(round(row["x_px"]))
+            py = int(round(row["y_px"]))
+
+            trail.append((px, py))
+            if len(trail) > 40:
+                trail.pop(0)
+
+            for i in range(1, len(trail)):
+                cv2.line(frame, trail[i - 1], trail[i], (255, 255, 0), 2)
+
+            cv2.circle(frame, (px, py), 7, (0, 165, 255), -1)
+
+            # Vector velocidad (verde)
+            vx_filt = row.get("vx_filt", 0.0)
+            vy_filt = row.get("vy_filt", 0.0)
+            vx_px = vx_filt * scale_px_per_m * (vector_scale_v / 100.0)
+            vy_px = -vy_filt * scale_px_per_m * (vector_scale_v / 100.0)
+            tip_v = (int(round(px + vx_px)), int(round(py + vy_px)))
+            cv2.arrowedLine(frame, (px, py), tip_v, (0, 255, 0), 3, tipLength=0.25)
+
+            # Vector aceleración (rojo)
+            ax_filt = row.get("ax_filt", 0.0)
+            ay_filt = row.get("ay_filt", 0.0)
+            ax_px = ax_filt * scale_px_per_m * (vector_scale_a / 100.0)
+            ay_px = -ay_filt * scale_px_per_m * (vector_scale_a / 100.0)
+            tip_a = (int(round(px + ax_px)), int(round(py + ay_px)))
+            cv2.arrowedLine(frame, (px, py), tip_a, (0, 0, 255), 3, tipLength=0.25)
+
+            # Telemetría HUD
+            hud_1 = f"t: {row['t']:.2f} s | y: {row['y']:.3f} m | vy: {vy_filt:.2f} m/s"
+            hud_2 = f"ay: {ay_filt:.2f} m/s2 | |v|: {row.get('v_mag_filt', 0.0):.2f} m/s"
+            cv2.rectangle(frame, (10, 10), (width - 10, 80), (0, 0, 0), -1)
+            cv2.putText(frame, hud_1, (20, 38), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2)
+            cv2.putText(frame, hud_2, (20, 68), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 255, 255), 2)
+
+        out.write(frame)
+        frame_idx += 1
+
+    cap.release()
+    out.release()
+    return video_output_path
+
+
 def plot_kinematics_dashboard(
     df: pd.DataFrame,
     xc: float,
@@ -18,7 +198,7 @@ def plot_kinematics_dashboard(
     save_path: Optional[str] = None,
 ) -> plt.Figure:
     """
-    Genera un panel de 6 gráficos de alta resolución con las magnitudes cinemáticas:
+    Genera un panel de 6 gráficos de alta resolución con las magnitudes cinemáticas de movimiento circular:
     1. Trayectoria (x, y) con círculo y centro ajustados.
     2. Radio R(t) vs tiempo (control de perspectiva).
     3. Posición angular theta(t) vs tiempo con ajuste por cuadrados mínimos.
@@ -154,7 +334,7 @@ def render_annotated_video(
     vector_scale_a: float = 8.0,
 ) -> str:
     """
-    Renderiza un video MP4 anotado con los vectores cinemáticos en tiempo real:
+    Renderiza un video MP4 anotado con los vectores cinemáticos en tiempo real para movimiento circular:
     - Vector velocidad tangencial (verde).
     - Vector aceleración centrípeta (rojo).
     - Trazo de la trayectoria histórica (estela cyan).
@@ -173,9 +353,7 @@ def render_annotated_video(
     fourcc = cv2.VideoWriter_fourcc(*"mp4v")
     out = cv2.VideoWriter(video_output_path, fourcc, fps, (width, height))
 
-    # Mapear datos por frame
     records_by_frame = {int(row["frame"]): row for _, row in df_kinematics.iterrows()}
-
     trail = []
     frame_idx = 0
 
@@ -184,7 +362,7 @@ def render_annotated_video(
         if not ret:
             break
 
-        # Dibujar centro de rotación
+        # Centro de rotación
         cx_int, cy_int = int(round(xc_px)), int(round(yc_px))
         cv2.drawMarker(frame, (cx_int, cy_int), (0, 0, 255), cv2.MARKER_CROSS, 20, 2)
 
@@ -193,7 +371,6 @@ def render_annotated_video(
             px = int(round(row["x_px"]))
             py = int(round(row["y_px"]))
 
-            # Estela de trayectoria
             trail.append((px, py))
             if len(trail) > 60:
                 trail.pop(0)
@@ -201,13 +378,11 @@ def render_annotated_video(
             for i in range(1, len(trail)):
                 cv2.line(frame, trail[i - 1], trail[i], (255, 255, 0), 2)
 
-            # Punto actual
             cv2.circle(frame, (px, py), 6, (0, 165, 255), -1)
 
             # Vector velocidad tangencial (verde)
             vx_filt = row.get("vx_filt", 0.0)
             vy_filt = row.get("vy_filt", 0.0)
-            # En OpenCV y crece hacia abajo, vy_filt cartesiano fue calculado con y cartesiano invertido
             vx_px = vx_filt * scale_px_per_m * (vector_scale_v / 100.0)
             vy_px = -vy_filt * scale_px_per_m * (vector_scale_v / 100.0)
             tip_v = (int(round(px + vx_px)), int(round(py + vy_px)))
@@ -226,7 +401,6 @@ def render_annotated_video(
             hud_text_1 = f"t: {row['t']:.2f} s | theta: {row.get('theta', 0.0):.2f} rad | omega: {row.get('omega_filt', 0.0):.2f} rad/s"
             hud_text_2 = f"v_t: {row.get('v_tangencial', 0.0):.2f} m/s | a_n: {an_val:.2f} m/s2 | R: {row.get('r', 0.0):.3f} m"
             
-            # Fondo semitransparente para el HUD
             cv2.rectangle(frame, (10, 10), (width - 10, 80), (0, 0, 0), -1)
             cv2.putText(frame, hud_text_1, (20, 38), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2)
             cv2.putText(frame, hud_text_2, (20, 68), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 255, 255), 2)
