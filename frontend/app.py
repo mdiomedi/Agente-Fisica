@@ -38,14 +38,18 @@ st.set_page_config(
 )
 
 # --------------------------------------------------------------------------- #
-# Inicialización de Session State
+# Inicialización de Session State (sin colisión de widgets)
 # --------------------------------------------------------------------------- #
-if "input_pixel_dist" not in st.session_state:
-    st.session_state["input_pixel_dist"] = 240.0
-if "input_real_dist" not in st.session_state:
-    st.session_state["input_real_dist"] = 0.10  # 10 cm por defecto (cartel común)
-if "calib_points" not in st.session_state:
-    st.session_state["calib_points"] = []
+if "calib_pixel_dist" not in st.session_state:
+    st.session_state["calib_pixel_dist"] = 240.0
+if "calib_real_dist" not in st.session_state:
+    st.session_state["calib_real_dist"] = 0.10  # 10 cm por defecto (cartel de laboratorio)
+if "calib_p1" not in st.session_state:
+    st.session_state["calib_p1"] = None
+if "calib_p2" not in st.session_state:
+    st.session_state["calib_p2"] = None
+if "calib_target" not in st.session_state:
+    st.session_state["calib_target"] = "P1"
 if "calib_frame_idx" not in st.session_state:
     st.session_state["calib_frame_idx"] = 0
 if "last_click_ts" not in st.session_state:
@@ -146,7 +150,7 @@ def run_with_progress(**kwargs: Any) -> Dict[str, Any]:
 
 
 # --------------------------------------------------------------------------- #
-# Barra Lateral (Sidebar)
+# Barra Lateral (Sidebar) - Sincronizada con el Session State
 # --------------------------------------------------------------------------- #
 with st.sidebar:
     st.header("⚙️ Parámetros de Calibración")
@@ -154,19 +158,22 @@ with st.sidebar:
     pixel_dist = st.number_input(
         "Longitud del patrón (px)",
         min_value=1.0,
+        value=float(st.session_state.get("calib_pixel_dist", 240.0)),
         step=1.0,
-        key="input_pixel_dist",
         help="Distancia en píxeles entre los extremos del patrón. Se actualiza automáticamente al calibrar sobre el video.",
     )
+    # Reflejar cambios manuales del sidebar al estado
+    st.session_state["calib_pixel_dist"] = float(pixel_dist)
 
     real_dist = st.number_input(
         "Longitud real del patrón (m)",
         min_value=0.001,
+        value=float(st.session_state.get("calib_real_dist", 0.10)),
         step=0.005,
         format="%.3f",
-        key="input_real_dist",
         help="Longitud física real del patrón (ej: 0.100 m para el papel o regla de 10 cm).",
     )
+    st.session_state["calib_real_dist"] = float(real_dist)
 
     scale_est = float(pixel_dist) / float(real_dist) if float(real_dist) > 0 else 0
     st.caption(f"📏 **Factor de escala resultante:** `{scale_est:.2f} px/m`")
@@ -203,8 +210,8 @@ def base_kwargs(video_path: str, tracker_path: Optional[str]) -> Dict[str, Any]:
     return dict(
         video_path=video_path,
         output_dir=OUTPUT_DIR,
-        pixel_dist=float(pixel_dist),
-        real_dist=float(real_dist),
+        pixel_dist=float(st.session_state["calib_pixel_dist"]),
+        real_dist=float(st.session_state["calib_real_dist"]),
         pixel_uncert=float(pixel_uncert),
         real_uncert=float(real_uncert),
         mode=mode,
@@ -235,11 +242,11 @@ tab_upload, tab_demo = st.tabs(["📤 Subir y calibrar video filmado", "🧪 Dem
 
 with tab_upload:
     st.markdown("### 1. Cargar video del experimento")
-    
+
     existing_uploads = []
     if os.path.exists(UPLOAD_DIR):
         existing_uploads = [f for f in os.listdir(UPLOAD_DIR) if f.lower().endswith((".mp4", ".avi", ".mov"))]
-    
+
     c_up, c_exist = st.columns([2, 1])
     with c_up:
         uploaded = st.file_uploader(
@@ -286,8 +293,8 @@ with tab_upload:
         with st.expander("📐 Herramienta interactiva de calibración de escala", expanded=True):
             st.write(
                 "1. Deslizá para elegir un cuadro donde el patrón de referencia (ej. el cartel de **10 cm**) esté visible y nítido.\n"
-                "2. Hacé **dos clicks sobre la imagen**: el primero en el **extremo A (P1)** y el segundo en el **extremo B (P2)**.\n"
-                "3. La distancia en píxeles y el factor de escala se calculan y aplican automáticamente."
+                "2. Hacé **click sobre la imagen** para marcar el **extremo A (P1)** y luego el **extremo B (P2)**.\n"
+                "3. Podés alternar qué extremo mover con los botones o reiniciar la selección."
             )
 
             c_slider, c_info = st.columns([3, 1])
@@ -312,35 +319,58 @@ with tab_upload:
             if not ret or frame_bgr is None:
                 st.error("No se pudo cargar el cuadro seleccionado del video.")
             else:
-                pts = list(st.session_state.get("calib_points", []))
+                p1 = st.session_state.get("calib_p1")
+                p2 = st.session_state.get("calib_p2")
+                target = st.session_state.get("calib_target", "P1")
 
-                # Mensaje de estado para guiar al usuario
-                if len(pts) == 0:
-                    st.info("👉 **Hacé click en el primer extremo (P1)** del patrón de referencia sobre la imagen.")
-                elif len(pts) == 1:
-                    st.info(f"👉 **P1 fijado en ({pts[0][0]}, {pts[0][1]})**. Ahora hacé click en el **segundo extremo (P2)**.")
+                # Botones de control para seleccionar qué punto marcar
+                c_btn1, c_btn2, c_btn_rst = st.columns([1, 1, 1])
+                with c_btn1:
+                    p1_label = f"🎯 Marcar P1 {p1 if p1 else '(Extremo A)'}"
+                    if st.button(p1_label, type="primary" if target == "P1" else "secondary", use_container_width=True):
+                        st.session_state["calib_target"] = "P1"
+                        st.rerun()
+                with c_btn2:
+                    p2_label = f"🎯 Marcar P2 {p2 if p2 else '(Extremo B)'}"
+                    if st.button(p2_label, type="primary" if target == "P2" else "secondary", use_container_width=True):
+                        st.session_state["calib_target"] = "P2"
+                        st.rerun()
+                with c_btn_rst:
+                    if st.button("🔄 Reiniciar ambos puntos", use_container_width=True):
+                        st.session_state["calib_p1"] = None
+                        st.session_state["calib_p2"] = None
+                        st.session_state["calib_target"] = "P1"
+                        st.session_state["last_click_ts"] = None
+                        st.rerun()
+
+                # Cartel informativo del estado
+                if p1 is None and p2 is None:
+                    st.info("👉 **Hacé click sobre la imagen** para marcar el primer extremo (**P1**).")
+                elif p1 is not None and p2 is None:
+                    st.info(f"👉 **P1 fijado en {p1}**. Hacé click sobre la imagen para marcar el segundo extremo (**P2**).")
                 else:
-                    d_px = float(np.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]))
+                    dist_px_now = float(np.hypot(p2[0] - p1[0], p2[1] - p1[1]))
                     st.success(
-                        f"✅ **Patrón medido:** P1=({pts[0][0]}, {pts[0][1]}), P2=({pts[1][0]}, {pts[1][1]}) ➔ "
-                        f"**{d_px:.1f} píxeles**."
+                        f"✅ **Patrón medido:** P1={p1}, P2={p2} ➔ **{dist_px_now:.1f} píxeles**. "
+                        f"(Modo actual: haciendo click moverás **{target}**)"
                     )
 
                 # Generar overlay visual sobre el cuadro
                 vis_frame = frame_bgr.copy()
-                if len(pts) >= 1:
-                    cv2.circle(vis_frame, pts[0], 7, (0, 255, 255), -1)
-                    cv2.circle(vis_frame, pts[0], 10, (0, 0, 0), 2)
-                    cv2.putText(vis_frame, "P1", (pts[0][0] + 10, pts[0][1] - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
+                if p1 is not None:
+                    cv2.circle(vis_frame, p1, 7, (0, 255, 255), -1)
+                    cv2.circle(vis_frame, p1, 10, (0, 0, 0), 2)
+                    cv2.putText(vis_frame, "P1", (p1[0] + 10, p1[1] - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
 
-                if len(pts) >= 2:
-                    cv2.circle(vis_frame, pts[1], 7, (0, 255, 0), -1)
-                    cv2.circle(vis_frame, pts[1], 10, (0, 0, 0), 2)
-                    cv2.putText(vis_frame, "P2", (pts[1][0] + 10, pts[1][1] - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
-                    cv2.line(vis_frame, pts[0], pts[1], (0, 255, 0), 3)
+                if p2 is not None:
+                    cv2.circle(vis_frame, p2, 7, (0, 255, 0), -1)
+                    cv2.circle(vis_frame, p2, 10, (0, 0, 0), 2)
+                    cv2.putText(vis_frame, "P2", (p2[0] + 10, p2[1] - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
 
-                    d_px = float(np.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]))
-                    mx, my = (pts[0][0] + pts[1][0]) // 2, (pts[0][1] + pts[1][1]) // 2
+                if p1 is not None and p2 is not None:
+                    cv2.line(vis_frame, p1, p2, (0, 255, 0), 3)
+                    d_px = float(np.hypot(p2[0] - p1[0], p2[1] - p1[1]))
+                    mx, my = (p1[0] + p2[0]) // 2, (p1[1] + p2[1]) // 2
                     cv2.putText(vis_frame, f"{d_px:.1f} px", (mx + 12, my - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 0), 2)
 
                 vis_rgb = cv2.cvtColor(vis_frame, cv2.COLOR_BGR2RGB)
@@ -352,12 +382,12 @@ with tab_upload:
                     cursor="crosshair",
                     image_format="JPEG",
                     jpeg_quality=85,
-                    key=f"calib_click_{calib_frame_idx}",
+                    key="calib_click_canvas",
                 )
 
                 # Procesar click si ocurrió
-                if click is not None:
-                    ts = click.get("unix_time")
+                if click is not None and "unix_time" in click:
+                    ts = click["unix_time"]
                     if ts != st.session_state.get("last_click_ts"):
                         st.session_state["last_click_ts"] = ts
                         orig_h, orig_w = frame_bgr.shape[:2]
@@ -372,56 +402,45 @@ with tab_upload:
                         cx = max(0, min(orig_w - 1, cx))
                         cy = max(0, min(orig_h - 1, cy))
 
-                        cur_pts = list(st.session_state.get("calib_points", []))
-                        if len(cur_pts) >= 2:
-                            # Reiniciar con el nuevo punto como P1
-                            cur_pts = [(cx, cy)]
+                        # Asignar según target activo
+                        current_target = st.session_state.get("calib_target", "P1")
+                        if current_target == "P1":
+                            st.session_state["calib_p1"] = (cx, cy)
+                            # Si P2 aún no estaba fijado, avanzar automáticamente a P2
+                            if st.session_state.get("calib_p2") is None:
+                                st.session_state["calib_target"] = "P2"
                         else:
-                            cur_pts.append((cx, cy))
+                            st.session_state["calib_p2"] = (cx, cy)
 
-                        st.session_state["calib_points"] = cur_pts
+                        # Si ambos puntos ya están marcados, calcular y guardar la distancia en px
+                        p1_cur = st.session_state.get("calib_p1")
+                        p2_cur = st.session_state.get("calib_p2")
+                        if p1_cur is not None and p2_cur is not None:
+                            calc_dist = float(np.hypot(p2_cur[0] - p1_cur[0], p2_cur[1] - p1_cur[1]))
+                            st.session_state["calib_pixel_dist"] = round(calc_dist, 1)
 
-                        if len(cur_pts) == 2:
-                            calc_dist = float(np.hypot(cur_pts[1][0] - cur_pts[0][0], cur_pts[1][1] - cur_pts[0][1]))
-                            st.session_state["input_pixel_dist"] = round(calc_dist, 1)
-
-                        st.rerun()
-
-                # Controles de puntos y ajuste de longitud física
-                c_pts1, c_pts2, c_btn_rst = st.columns([1, 1, 1])
-                with c_pts1:
-                    p1_str = f"({pts[0][0]}, {pts[0][1]})" if len(pts) >= 1 else "No marcado"
-                    st.caption(f"📍 **Extremo P1:** `{p1_str}`")
-                with c_pts2:
-                    p2_str = f"({pts[1][0]}, {pts[1][1]})" if len(pts) >= 2 else "No marcado"
-                    st.caption(f"📍 **Extremo P2:** `{p2_str}`")
-                with c_btn_rst:
-                    if st.button("🔄 Reiniciar puntos", key="btn_clear_calib_pts"):
-                        st.session_state["calib_points"] = []
-                        st.session_state["last_click_ts"] = None
                         st.rerun()
 
                 # Si ambos puntos están marcados, permitir ajustar la longitud real en cm
-                if len(pts) == 2:
+                if p1 is not None and p2 is not None:
                     st.markdown("---")
                     c_cm, c_sc = st.columns([1, 2])
                     with c_cm:
                         cm_val = st.number_input(
                             "Longitud física del patrón (cm):",
                             min_value=0.5,
-                            value=float(st.session_state.get("input_real_dist", 0.10) * 100.0),
+                            value=float(st.session_state.get("calib_real_dist", 0.10) * 100.0),
                             step=1.0,
                             format="%.1f",
-                            key="pattern_cm_input",
                             help="Ejemplo: si usaron un papel de 10 cm, ingresar 10.0.",
                         )
-                        st.session_state["input_real_dist"] = cm_val / 100.0
+                        st.session_state["calib_real_dist"] = cm_val / 100.0
                     with c_sc:
-                        scale_val = st.session_state["input_pixel_dist"] / st.session_state["input_real_dist"]
+                        scale_val = st.session_state["calib_pixel_dist"] / st.session_state["calib_real_dist"] if st.session_state["calib_real_dist"] > 0 else 0
                         st.metric(
                             "Factor de escala calibrado",
                             f"{scale_val:.2f} px/m",
-                            f"{st.session_state['input_pixel_dist']:.1f} px / {st.session_state['input_real_dist']:.3f} m",
+                            f"{st.session_state['calib_pixel_dist']:.1f} px / {st.session_state['calib_real_dist']:.3f} m",
                         )
 
         st.markdown("### 3. Procesar y analizar cinemática")
