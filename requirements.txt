@@ -7,3 +7,4 @@ ultralytics>=8.0.0
 uncertainties>=3.1.7
 lmfit>=1.2.0
 jupyter>=1.0.0
+streamlit>=1.30.0
