@@ -54,5 +54,6 @@ python scripts/demo_movimiento_circular.py
 - `GUIA_PROCESAR_VIDEO_REAL.md`: Manual paso a paso para filmar, calibrar y procesar videos reales de laboratorio.
 - `GUIA_FAMILIARIZACION_TECNOLOGIAS.md`: Manual pedagógico detallado con explicaciones conceptuales y guía para la defensa oral.
 - `DOCUMENTACION_10-10.md`: Registro oficial de avances y estado del proyecto con fecha 10-10.
+- `DEUDA_TECNICA.md`: Diagnóstico de limitaciones actuales, brecha hacia agente cognitivo y roadmap de evolución técnica.
 - `PLAN_PROYECTO.md`: Cronograma y fases de entrega del proyecto.
 - `INSTRUCCIONES_AGENTE.md`: Directivas metodológicas y reglas inquebrantables de la cátedra.
