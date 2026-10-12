@@ -183,7 +183,12 @@ with st.sidebar:
     real_uncert = st.number_input("Incerteza de la regla (m)", min_value=0.0, value=0.002, step=0.001, format="%.3f")
 
     st.header("🎯 Tracking de Visión")
-    mode = st.selectbox("Método de tracking", options=["hsv", "yolo"], index=0)
+    mode = st.selectbox(
+        "Método de tracking",
+        options=["hsv", "yolo"],
+        index=0,
+        help="hsv: recomendado para la rueda con punto rojo (filtrado de color y centroide sub-píxel). yolo: detector por redes neuronales (Ultralytics).",
+    )
 
     color_preset = "red"
     hsv_lower = hsv_upper = None
@@ -201,6 +206,8 @@ with st.sidebar:
             h_hi, s_hi, v_hi = st.columns(3)
             upper = [h_hi.number_input("H↑", 0, 179, 35), s_hi.number_input("S↑", 0, 255, 255), v_hi.number_input("V↑", 0, 255, 255)]
             hsv_lower, hsv_upper = tuple(lower), tuple(upper)
+    elif mode == "yolo":
+        st.info("ℹ️ YOLO utiliza `yolov8n.pt`. Para el video filmado con el punto rojo en la rueda de bicicleta, se recomienda utilizar **hsv (red)** para máxima precisión sub-píxel.")
 
     st.header("📋 Validación con Tracker")
     tracker_file = st.file_uploader("Archivo de Tracker (.txt / .csv)", type=["txt", "csv"], help="Exportación de Línea II para contraste automático de RMSE.")
