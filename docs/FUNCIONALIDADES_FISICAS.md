@@ -378,7 +378,8 @@ Se grafican \(\Delta q(t)=q_{\text{agente}}(t)-q_{\text{tracker}}(t)\) en funci�
 - Procesamiento de videos reales filmados por Línea II (Grupo 12) y ajuste fino de parámetros HSV por iluminación.
 - Validación cuantitativa final contra archivos Tracker reales (métricas y residuos definitivos).
 - Sección formal de limitaciones con datos experimentales reales.
-- Preparación de la presentación conjunta y defensa ante Cris/profesora.
+- Preparación de la presentación conjunta y defensa.
+- Fuerzas y DCL si llegamos
 
 ---
 
