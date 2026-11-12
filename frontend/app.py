@@ -25,6 +25,8 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, ROOT)
 
 from src.pipeline import run_pipeline  # noqa: E402
+from frontend.agent import run_turn  # noqa: E402
+from frontend.tools import _exp  # noqa: E402
 
 UPLOAD_DIR = os.path.join(ROOT, "data", "videos", "uploads")
 OUTPUT_DIR = os.path.join(ROOT, "data", "output")
@@ -58,6 +60,19 @@ if "pipeline_results" not in st.session_state:
     st.session_state["pipeline_results"] = None
 if "demo_results" not in st.session_state:
     st.session_state["demo_results"] = None
+# --- Estado del agente conversacional ---
+if "chat_messages" not in st.session_state:
+    st.session_state["chat_messages"] = []
+if "calibration_pending" not in st.session_state:
+    st.session_state["calibration_pending"] = False
+if "calib_just_completed" not in st.session_state:
+    st.session_state["calib_just_completed"] = False
+if "llm_base_url" not in st.session_state:
+    st.session_state["llm_base_url"] = "http://localhost:11434/v1"
+if "llm_model" not in st.session_state:
+    st.session_state["llm_model"] = "qwen2.5:7b"
+if "llm_api_key" not in st.session_state:
+    st.session_state["llm_api_key"] = ""
 
 
 # --------------------------------------------------------------------------- #
@@ -212,6 +227,11 @@ with st.sidebar:
     st.header("📋 Validación con Tracker")
     tracker_file = st.file_uploader("Archivo de Tracker (.txt / .csv)", type=["txt", "csv"], help="Exportación de Línea II para contraste automático de RMSE.")
 
+    st.header("🤖 Agente (LLM)")
+    st.session_state["llm_base_url"] = st.text_input("Base URL (OpenAI-compatible)", value=st.session_state["llm_base_url"])
+    st.session_state["llm_model"] = st.text_input("Modelo", value=st.session_state["llm_model"])
+    st.session_state["llm_api_key"] = st.text_input("API Key (opcional)", value=st.session_state["llm_api_key"], type="password")
+
 
 def base_kwargs(video_path: str, tracker_path: Optional[str]) -> Dict[str, Any]:
     return dict(
@@ -245,7 +265,89 @@ def save_tracker_file() -> Optional[str]:
 st.title("⚪️ Agente de Cinemática y Visión por Computadora")
 st.caption("Laboratorio de Física Línea III · Análisis Vectorial de Movimiento Circular")
 
-tab_upload, tab_demo = st.tabs(["📤 Subir y calibrar video filmado", "🧪 Demo sintética"])
+tab_chat, tab_upload, tab_demo = st.tabs(["💬 Chat del agente", "📤 Subir y calibrar video filmado", "🧪 Demo sintética"])
+
+with tab_chat:
+    st.markdown("## 💬 Chat con el agente de cinemática")
+    st.caption("Conversá con el agente: te pedirá los datos necesarios y ejecutará el pipeline.")
+
+    # --- Subida/selección de video dentro del chat ---
+    existing_uploads = []
+    if os.path.exists(UPLOAD_DIR):
+        existing_uploads = [f for f in os.listdir(UPLOAD_DIR) if f.lower().endswith((".mp4", ".avi", ".mov"))]
+
+    c_up, c_exist = st.columns([2, 1])
+    with c_up:
+        uploaded_c = st.file_uploader(
+            "Subí un video (.mp4, .avi, .mov)",
+            type=["mp4", "avi", "mov"],
+            key="chat_uploader",
+        )
+    with c_exist:
+        selected_c = None
+        if existing_uploads:
+            selected_c = st.selectbox(
+                "O elegí uno ya subido:",
+                options=["(Ninguno)"] + existing_uploads,
+                index=0,
+                key="chat_existing",
+            )
+
+    active_video_path_c = None
+    if uploaded_c is not None:
+        os.makedirs(UPLOAD_DIR, exist_ok=True)
+        active_video_path_c = os.path.join(UPLOAD_DIR, uploaded_c.name)
+        if not os.path.exists(active_video_path_c) or os.path.getsize(active_video_path_c) != uploaded_c.size:
+            with open(active_video_path_c, "wb") as fh:
+                fh.write(uploaded_c.getbuffer())
+    elif selected_c and selected_c != "(Ninguno)":
+        active_video_path_c = os.path.join(UPLOAD_DIR, selected_c)
+
+    if active_video_path_c and os.path.exists(active_video_path_c):
+        exp = _exp()
+        if exp.get("video_path") != active_video_path_c:
+            exp["video_path"] = active_video_path_c
+            exp["results"] = None
+        from frontend.calibration_ui import render_calibration_panel
+
+        render_calibration_panel(active_video_path_c)
+
+    # --- Auto-completado de calibración -> mensaje al chat ---
+    if st.session_state.get("calib_just_completed"):
+        st.session_state["calib_just_completed"] = False
+        p1 = st.session_state.get("calib_p1")
+        p2 = st.session_state.get("calib_p2")
+        pd_ = st.session_state.get("calib_pixel_dist")
+        rd = st.session_state.get("calib_real_dist")
+        msg = (
+            f"Calibración completada: P1={p1}, P2={p2}, distancia={pd_:.1f}px, "
+            f"real={rd:.3f}m. Ya podés procesar."
+        )
+        with st.spinner("El agente está pensando..."):
+            reply = run_turn(msg)
+        st.rerun()
+
+    # --- Renderizar historial de chat ---
+    for m in st.session_state.get("chat_messages", []):
+        role = m.get("role")
+        if role == "tool":
+            continue
+        if role == "assistant" and m.get("tool_calls"):
+            # mostrar solo content si hay
+            if m.get("content"):
+                with st.chat_message("assistant"):
+                    st.markdown(m["content"])
+            continue
+        avatar = "🧑" if role == "user" else "🤖"
+        with st.chat_message(role, avatar=avatar if role != "user" else None):
+            st.markdown(m.get("content", ""))
+
+    # --- Input del chat ---
+    user_input = st.chat_input("Escribí tu mensaje al agente...")
+    if user_input:
+        with st.spinner("El agente está pensando..."):
+            reply = run_turn(user_input)
+        st.rerun()
 
 with tab_upload:
     st.markdown("### 1. Cargar video del experimento")
@@ -281,174 +383,9 @@ with tab_upload:
         active_video_path = os.path.join(UPLOAD_DIR, selected_existing)
 
     if active_video_path and os.path.exists(active_video_path):
-        cap = cv2.VideoCapture(active_video_path)
-        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-        fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-        v_width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-        v_height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-        duration_s = total_frames / fps if fps > 0 else 0.0
+        from frontend.calibration_ui import render_calibration_panel
 
-        st.caption(
-            f"📹 **Video activo:** `{os.path.basename(active_video_path)}` | "
-            f"**Resolución:** {v_width}x{v_height} | "
-            f"**Cuadros:** {total_frames} | "
-            f"**FPS:** {fps:.1f} | "
-            f"**Duración:** {duration_s:.1f} s"
-        )
-
-        st.markdown("### 2. Calibración manual de escala por frame (2 clicks)")
-        with st.expander("📐 Herramienta interactiva de calibración de escala", expanded=True):
-            st.write(
-                "1. Deslizá para elegir un cuadro donde el patrón de referencia (ej. el cartel de **10 cm**) esté visible y nítido.\n"
-                "2. Hacé **click sobre la imagen** para marcar el **extremo A (P1)** y luego el **extremo B (P2)**.\n"
-                "3. Podés alternar qué extremo mover con los botones o reiniciar la selección."
-            )
-
-            c_slider, c_info = st.columns([3, 1])
-            with c_slider:
-                calib_frame_idx = st.slider(
-                    "Seleccionar cuadro del video (Frame Scrubber):",
-                    min_value=0,
-                    max_value=max(0, total_frames - 1),
-                    value=min(st.session_state.get("calib_frame_idx", 0), max(0, total_frames - 1)),
-                    step=1,
-                    key="calib_frame_slider",
-                )
-                st.session_state["calib_frame_idx"] = calib_frame_idx
-            with c_info:
-                st.metric("Cuadro actual", f"#{calib_frame_idx}", f"{calib_frame_idx / fps:.2f} s")
-
-            # Extraer cuadro
-            cap.set(cv2.CAP_PROP_POS_FRAMES, calib_frame_idx)
-            ret, frame_bgr = cap.read()
-            cap.release()
-
-            if not ret or frame_bgr is None:
-                st.error("No se pudo cargar el cuadro seleccionado del video.")
-            else:
-                p1 = st.session_state.get("calib_p1")
-                p2 = st.session_state.get("calib_p2")
-                target = st.session_state.get("calib_target", "P1")
-
-                # Botones de control para seleccionar qué punto marcar
-                c_btn1, c_btn2, c_btn_rst = st.columns([1, 1, 1])
-                with c_btn1:
-                    p1_label = f"🎯 Marcar P1 {p1 if p1 else '(Extremo A)'}"
-                    if st.button(p1_label, type="primary" if target == "P1" else "secondary", use_container_width=True):
-                        st.session_state["calib_target"] = "P1"
-                        st.rerun()
-                with c_btn2:
-                    p2_label = f"🎯 Marcar P2 {p2 if p2 else '(Extremo B)'}"
-                    if st.button(p2_label, type="primary" if target == "P2" else "secondary", use_container_width=True):
-                        st.session_state["calib_target"] = "P2"
-                        st.rerun()
-                with c_btn_rst:
-                    if st.button("🔄 Reiniciar ambos puntos", use_container_width=True):
-                        st.session_state["calib_p1"] = None
-                        st.session_state["calib_p2"] = None
-                        st.session_state["calib_target"] = "P1"
-                        st.session_state["last_click_ts"] = None
-                        st.rerun()
-
-                # Cartel informativo del estado
-                if p1 is None and p2 is None:
-                    st.info("👉 **Hacé click sobre la imagen** para marcar el primer extremo (**P1**).")
-                elif p1 is not None and p2 is None:
-                    st.info(f"👉 **P1 fijado en {p1}**. Hacé click sobre la imagen para marcar el segundo extremo (**P2**).")
-                else:
-                    dist_px_now = float(np.hypot(p2[0] - p1[0], p2[1] - p1[1]))
-                    st.success(
-                        f"✅ **Patrón medido:** P1={p1}, P2={p2} ➔ **{dist_px_now:.1f} píxeles**. "
-                        f"(Modo actual: haciendo click moverás **{target}**)"
-                    )
-
-                # Generar overlay visual sobre el cuadro
-                vis_frame = frame_bgr.copy()
-                if p1 is not None:
-                    cv2.circle(vis_frame, p1, 7, (0, 255, 255), -1)
-                    cv2.circle(vis_frame, p1, 10, (0, 0, 0), 2)
-                    cv2.putText(vis_frame, "P1", (p1[0] + 10, p1[1] - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
-
-                if p2 is not None:
-                    cv2.circle(vis_frame, p2, 7, (0, 255, 0), -1)
-                    cv2.circle(vis_frame, p2, 10, (0, 0, 0), 2)
-                    cv2.putText(vis_frame, "P2", (p2[0] + 10, p2[1] - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
-
-                if p1 is not None and p2 is not None:
-                    cv2.line(vis_frame, p1, p2, (0, 255, 0), 3)
-                    d_px = float(np.hypot(p2[0] - p1[0], p2[1] - p1[1]))
-                    mx, my = (p1[0] + p2[0]) // 2, (p1[1] + p2[1]) // 2
-                    cv2.putText(vis_frame, f"{d_px:.1f} px", (mx + 12, my - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 0), 2)
-
-                vis_rgb = cv2.cvtColor(vis_frame, cv2.COLOR_BGR2RGB)
-
-                # Componente interactivo para capturar clicks sobre la imagen
-                click = streamlit_image_coordinates(
-                    vis_rgb,
-                    use_column_width=True,
-                    cursor="crosshair",
-                    image_format="JPEG",
-                    jpeg_quality=85,
-                    key="calib_click_canvas",
-                )
-
-                # Procesar click si ocurrió
-                if click is not None and "unix_time" in click:
-                    ts = click["unix_time"]
-                    if ts != st.session_state.get("last_click_ts"):
-                        st.session_state["last_click_ts"] = ts
-                        orig_h, orig_w = frame_bgr.shape[:2]
-                        rend_w = click.get("width", orig_w)
-                        rend_h = click.get("height", orig_h)
-                        if rend_w and rend_h and rend_w > 0 and rend_h > 0:
-                            cx = int(round(click["x"] * (orig_w / float(rend_w))))
-                            cy = int(round(click["y"] * (orig_h / float(rend_h))))
-                        else:
-                            cx = int(round(click["x"]))
-                            cy = int(round(click["y"]))
-                        cx = max(0, min(orig_w - 1, cx))
-                        cy = max(0, min(orig_h - 1, cy))
-
-                        # Asignar según target activo
-                        current_target = st.session_state.get("calib_target", "P1")
-                        if current_target == "P1":
-                            st.session_state["calib_p1"] = (cx, cy)
-                            # Si P2 aún no estaba fijado, avanzar automáticamente a P2
-                            if st.session_state.get("calib_p2") is None:
-                                st.session_state["calib_target"] = "P2"
-                        else:
-                            st.session_state["calib_p2"] = (cx, cy)
-
-                        # Si ambos puntos ya están marcados, calcular y guardar la distancia en px
-                        p1_cur = st.session_state.get("calib_p1")
-                        p2_cur = st.session_state.get("calib_p2")
-                        if p1_cur is not None and p2_cur is not None:
-                            calc_dist = float(np.hypot(p2_cur[0] - p1_cur[0], p2_cur[1] - p1_cur[1]))
-                            st.session_state["calib_pixel_dist"] = round(calc_dist, 1)
-
-                        st.rerun()
-
-                # Si ambos puntos están marcados, permitir ajustar la longitud real en cm
-                if p1 is not None and p2 is not None:
-                    st.markdown("---")
-                    c_cm, c_sc = st.columns([1, 2])
-                    with c_cm:
-                        cm_val = st.number_input(
-                            "Longitud física del patrón (cm):",
-                            min_value=0.5,
-                            value=float(st.session_state.get("calib_real_dist", 0.10) * 100.0),
-                            step=1.0,
-                            format="%.1f",
-                            help="Ejemplo: si usaron un papel de 10 cm, ingresar 10.0.",
-                        )
-                        st.session_state["calib_real_dist"] = cm_val / 100.0
-                    with c_sc:
-                        scale_val = st.session_state["calib_pixel_dist"] / st.session_state["calib_real_dist"] if st.session_state["calib_real_dist"] > 0 else 0
-                        st.metric(
-                            "Factor de escala calibrado",
-                            f"{scale_val:.2f} px/m",
-                            f"{st.session_state['calib_pixel_dist']:.1f} px / {st.session_state['calib_real_dist']:.3f} m",
-                        )
+        render_calibration_panel(active_video_path)
 
         st.markdown("### 3. Procesar y analizar cinemática")
         c_proc, c_clean = st.columns([2, 1])
