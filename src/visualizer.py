@@ -40,7 +40,7 @@ def ensure_h264_web_video(video_path: str) -> str:
         if res.returncode == 0 and os.path.exists(temp_h264_path) and os.path.getsize(temp_h264_path) > 0:
             os.replace(temp_h264_path, video_path)
     except Exception as exc:
-        print(f"⚠️ Advertencia: No se pudo re-codificar a H.264 ({exc}).")
+        print(f"[ADVERTENCIA] No se pudo re-codificar a H.264 ({exc}).")
 
     return video_path
 

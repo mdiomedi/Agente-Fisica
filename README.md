@@ -39,7 +39,56 @@ streamlit run frontend/app.py
 
 Se abre en `http://localhost:8501`. Desde la barra lateral se ajustan los parámetros de calibración y el rango HSV; en el área principal se elige entre **Subir video** o **Demo sintética**. Los resultados muestran las métricas cinemáticas, el dashboard de gráficos y el video anotado.
 
-### 3. Cuadernos Interactivos en Google Colab
+### 3. Informe científico y chat local con Ollama
+
+La aplicación puede generar un borrador de informe y responder preguntas sobre la medición sin enviar los datos a servicios externos.
+
+Instalar Ollama desde la documentación oficial de Ollama y, desde una terminal, ejecutar:
+
+```bash
+ollama pull llama3.2:3b
+ollama serve
+```
+
+En otra terminal, levantar Streamlit:
+
+```bash
+streamlit run frontend/app.py
+```
+
+Luego, después de procesar un video real o la demo sintética:
+
+1. Pulsar **Generar borrador de informe**.
+2. Revisar el Markdown generado.
+3. Descargar el informe con **Descargar informe (.md)**.
+4. Usar el chat inferior para consultar métricas, limitaciones y comparación con Tracker.
+
+Modelo predeterminado:
+
+```text
+llama3.2:3b
+```
+
+Configuración opcional:
+
+```bash
+OLLAMA_BASE_URL=http://127.0.0.1:11434
+OLLAMA_MODEL=llama3.2:3b
+OLLAMA_TIMEOUT=120
+```
+
+En Windows PowerShell:
+
+```powershell
+$env:OLLAMA_BASE_URL="http://127.0.0.1:11434"
+$env:OLLAMA_MODEL="llama3.2:3b"
+$env:OLLAMA_TIMEOUT="120"
+streamlit run frontend/app.py
+```
+
+El modelo solo redacta o responde a partir del contexto normalizado calculado por el pipeline. No reemplaza los cálculos físicos, no agrega métricas inventadas y no sustituye la validación experimental con Tracker.
+
+### 4. Cuadernos Interactivos en Google Colab
 
 | Cuaderno | Descripción | Enlace |
 | :--- | :--- | :--- |

@@ -60,22 +60,22 @@ def main():
             tracker_file=args.tracker_file,
         )
     except (FileNotFoundError, ValueError) as exc:
-        print(f"❌ Error: {exc}")
+        print(f"[ERROR] Error: {exc}")
         sys.exit(1)
     except KeyboardInterrupt:
-        print("\n⚠️ Proceso cancelado por el usuario.")
+        print("\n[ADVERTENCIA] Proceso cancelado por el usuario.")
         sys.exit(1)
 
     print(f"\n[1/5] Calibración: S = ({res['scale']:.2f} ± {res['sigma_scale']:.2f}) px/m")
     print(f"[2/5] Video: {res['width']}x{res['height']} @ {res['fps']:.2f} FPS")
-    print(f"      ✓ Cuadros detectados: {res['n_detected']} de {res['n_frames']}")
+    print(f"      [OK] Cuadros detectados: {res['n_detected']} de {res['n_frames']}")
     print(f"[3/5] Centro ajustado: ({res['xc']:.4f}, {res['yc']:.4f}) m")
     print(f"      Radio medio: R = ({res['r_mean']:.4f} ± {res['sigma_r']:.4f}) m")
     print(f"      Relación r_min / r_max = {res['ellipticity_ratio']:.3f}")
     if res["perspective_valid"]:
-        print("      ✓ Perspectiva válida (plano normal a la cámara).")
+        print("      [OK] Perspectiva valida (plano normal a la camara).")
     else:
-        print(f"      ⚠️ Advertencia: {res['perspective_message']}")
+        print(f"      [ADVERTENCIA] {res['perspective_message']}")
 
     print("\n" + "-" * 55)
     print(" RESULTADOS CINEMÁTICOS OBTENIDOS")
@@ -93,9 +93,9 @@ def main():
         print(f"      RMSE en Radio:       {comp['radio']['rmse']:.4f} m (Relativo: {comp['radio']['mean_relative_error_pct']:.2f}%)")
         print(f"      RMSE en Velocidad w: {comp['omega']['rmse']:.4f} rad/s (Relativo: {comp['omega']['mean_relative_error_pct']:.2f}%)")
 
-    print(f"\n[5/5] ✓ Dashboard guardado en: {res['dashboard_path']}")
-    print(f"      ✓ Video con overlay guardado en: {res['annotated_video_path']}")
-    print("\n✓ PROCESAMIENTO COMPLETADO EXITOSAMENTE.")
+    print(f"\n[5/5] [OK] Dashboard guardado en: {res['dashboard_path']}")
+    print(f"      [OK] Video con overlay guardado en: {res['annotated_video_path']}")
+    print("\n[OK] PROCESAMIENTO COMPLETADO EXITOSAMENTE.")
     print("=" * 75)
 
 

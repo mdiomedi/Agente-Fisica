@@ -1,0 +1,285 @@
+"""Contrato normalizado de datos para informes y chat local."""
+
+from dataclasses import asdict, dataclass
+from math import isfinite
+from typing import Any, Dict, Optional
+
+
+@dataclass(frozen=True)
+class ReportMetric:
+    value: float
+    uncertainty: Optional[float]
+    unit: str
+
+    def as_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class ReportContext:
+    experiment_type: str
+    video_path: str
+    metrics: Dict[str, ReportMetric]
+    validation: Dict[str, Dict[str, float]]
+    limitations: tuple[str, ...]
+    artifacts: Dict[str, str]
+
+    def as_dict(self) -> Dict[str, Any]:
+        return {
+            "experiment_type": self.experiment_type,
+            "video_path": self.video_path,
+            "metrics": {
+                name: metric.as_dict()
+                for name, metric in self.metrics.items()
+            },
+            "validation": self.validation,
+            "limitations": list(self.limitations),
+            "artifacts": self.artifacts,
+        }
+
+
+def _metric(
+    value: Any,
+    unit: str,
+    uncertainty: Any = None,
+) -> ReportMetric:
+    try:
+        numeric_value = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Métrica numérica inválida: {value!r}") from exc
+
+    if not isfinite(numeric_value):
+        raise ValueError(f"Métrica no finita: {numeric_value}")
+
+    numeric_uncertainty: Optional[float] = None
+    if uncertainty is not None:
+        try:
+            numeric_uncertainty = float(uncertainty)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"Incerteza numérica inválida: {uncertainty!r}"
+            ) from exc
+        if not isfinite(numeric_uncertainty) or numeric_uncertainty < 0:
+            raise ValueError("La incerteza debe ser finita y no negativa.")
+
+    return ReportMetric(
+        value=numeric_value,
+        uncertainty=numeric_uncertainty,
+        unit=unit,
+    )
+
+
+def build_report_context(
+    pipeline_result: Dict[str, Any],
+    experiment_type: str = "movimiento_circular",
+) -> ReportContext:
+    """Normaliza el diccionario de run_pipeline para reportes y chat."""
+    if not isinstance(pipeline_result, dict):
+        raise TypeError("pipeline_result debe ser un diccionario.")
+
+    required = (
+        "video_path",
+        "fps",
+        "n_detected",
+        "n_frames",
+        "scale",
+        "sigma_scale",
+    )
+    missing = [name for name in required if name not in pipeline_result]
+    if missing:
+        raise ValueError(
+            "Faltan métricas obligatorias: " + ", ".join(missing)
+        )
+
+    metrics: Dict[str, ReportMetric] = {
+        "fps": _metric(pipeline_result["fps"], "Hz"),
+        "n_detected": ReportMetric(
+            value=float(pipeline_result["n_detected"]),
+            uncertainty=None,
+            unit="cuadros",
+        ),
+        "n_frames": ReportMetric(
+            value=float(pipeline_result["n_frames"]),
+            uncertainty=None,
+            unit="cuadros",
+        ),
+        "scale": _metric(
+            pipeline_result["scale"],
+            "px/m",
+            pipeline_result["sigma_scale"],
+        ),
+    }
+
+    if experiment_type == "movimiento_circular":
+        circular_required = (
+            "xc",
+            "yc",
+            "r_mean",
+            "sigma_r",
+            "omega",
+            "sigma_omega",
+            "r_squared",
+            "a_n_derivada",
+            "a_n_cinematica",
+            "disc_an",
+            "disc_an_pct",
+            "ellipticity_ratio",
+            "perspective_valid",
+        )
+        circular_missing = [
+            name
+            for name in circular_required
+            if name not in pipeline_result
+        ]
+        if circular_missing:
+            raise ValueError(
+                "Faltan métricas circulares obligatorias: "
+                + ", ".join(circular_missing)
+            )
+
+        metrics.update({
+            "xc": _metric(pipeline_result["xc"], "m"),
+            "yc": _metric(pipeline_result["yc"], "m"),
+            "radius": _metric(
+                pipeline_result["r_mean"],
+                "m",
+                pipeline_result["sigma_r"],
+            ),
+            "omega": _metric(
+                pipeline_result["omega"],
+                "rad/s",
+                pipeline_result["sigma_omega"],
+            ),
+            "r_squared": _metric(pipeline_result["r_squared"], ""),
+            "a_n_derivada": _metric(
+                pipeline_result["a_n_derivada"],
+                "m/s²",
+            ),
+            "a_n_cinematica": _metric(
+                pipeline_result["a_n_cinematica"],
+                "m/s²",
+            ),
+            "disc_an": _metric(pipeline_result["disc_an"], "m/s²"),
+            "disc_an_pct": _metric(
+                pipeline_result["disc_an_pct"],
+                "%",
+            ),
+            "ellipticity_ratio": _metric(
+                pipeline_result["ellipticity_ratio"],
+                "",
+            ),
+        })
+    elif experiment_type == "caida_libre":
+        free_fall_required = (
+            "y_0",
+            "sigma_y_0",
+            "v_0",
+            "sigma_v_0",
+            "g",
+            "sigma_g",
+            "r_squared",
+            "rmse_residuals",
+        )
+        free_fall_missing = [
+            name
+            for name in free_fall_required
+            if name not in pipeline_result
+        ]
+        if free_fall_missing:
+            raise ValueError(
+                "Faltan métricas de caída libre obligatorias: "
+                + ", ".join(free_fall_missing)
+            )
+
+        metrics.update({
+            "y_0": _metric(
+                pipeline_result["y_0"],
+                "m",
+                pipeline_result["sigma_y_0"],
+            ),
+            "v_0": _metric(
+                pipeline_result["v_0"],
+                "m/s",
+                pipeline_result["sigma_v_0"],
+            ),
+            "g": _metric(
+                pipeline_result["g"],
+                "m/s²",
+                pipeline_result["sigma_g"],
+            ),
+            "r_squared": _metric(pipeline_result["r_squared"], ""),
+            "rmse_residuals": _metric(
+                pipeline_result["rmse_residuals"],
+                "m",
+            ),
+        })
+    else:
+        raise ValueError(
+            "Tipo de experimento no soportado: "
+            f"{experiment_type!r}"
+        )
+
+    validation: Dict[str, Dict[str, float]] = {}
+    tracker_comparison = pipeline_result.get("tracker_comparison")
+    if isinstance(tracker_comparison, dict):
+        for variable, comparison in tracker_comparison.items():
+            if not isinstance(comparison, dict):
+                continue
+            row: Dict[str, float] = {}
+            for key in (
+                "n_points_compared",
+                "t_span_seconds",
+                "rmse",
+                "mae",
+                "bias",
+                "max_abs_error",
+                "mean_relative_error_pct",
+            ):
+                if key in comparison:
+                    row[key] = float(comparison[key])
+            if row:
+                validation[variable] = row
+
+    limitations = []
+    perspective_valid = pipeline_result.get("perspective_valid")
+    if perspective_valid is False:
+        message = pipeline_result.get("perspective_message")
+        if message:
+            limitations.append(str(message))
+
+    n_detected = int(pipeline_result["n_detected"])
+    n_frames = int(pipeline_result["n_frames"])
+    if n_frames > 0:
+        detected_pct = 100.0 * n_detected / n_frames
+        if detected_pct < 90.0:
+            limitations.append(
+                f"Tracking válido en {detected_pct:.1f}% de los cuadros."
+            )
+
+    if not tracker_comparison:
+        limitations.append(
+            "No se proporcionó un archivo de Tracker para validación externa."
+        )
+
+    artifacts = {}
+    for key in ("dashboard_path", "annotated_video_path"):
+        value = pipeline_result.get(key)
+        if value:
+            artifacts[key] = str(value)
+
+    return ReportContext(
+        experiment_type=experiment_type,
+        video_path=str(pipeline_result["video_path"]),
+        metrics=metrics,
+        validation=validation,
+        limitations=tuple(dict.fromkeys(limitations)),
+        artifacts=artifacts,
+    )
+
+
+def format_metric(metric: ReportMetric) -> str:
+    """Formatea una métrica para texto científico; no realiza cálculos."""
+    unit = f" {metric.unit}" if metric.unit else ""
+    if metric.uncertainty is not None:
+        return f"({metric.value:.6g} ± {metric.uncertainty:.6g}){unit}"
+    return f"{metric.value:.6g}{unit}"

@@ -75,7 +75,7 @@ def main():
 
     persp_check = check_perspective_distortion(df_pos["x"].values, df_pos["y"].values, xc, yc)
     print(f"      Relación r_min / r_max = {persp_check['ellipticity_ratio']:.3f}")
-    print(f"      Chequeo de perspectiva: {'VÁLIDO (Círculo plano) ✓' if persp_check['is_perspective_valid'] else 'ADVERTENCIA DE PERSPECTIVA'}")
+    print(f"      Chequeo de perspectiva: {'VALIDO (Circulo plano)' if persp_check['is_perspective_valid'] else 'ADVERTENCIA DE PERSPECTIVA'}")
 
     # 5. Motor cinemático polar e intrínseco
     print("\n[5/6] Calculando magnitudes cinemáticas (polares e intrínsecas)...")
@@ -127,7 +127,7 @@ def main():
     )
     print(f"      Video con overlay guardado en: {annotated_video_path}")
 
-    print("\n✓ DEMO CIRCULAR FINALIZADA CON ÉXITO.")
+    print("\n[OK] DEMO CIRCULAR FINALIZADA CON EXITO.")
     print("=" * 75)
 
 

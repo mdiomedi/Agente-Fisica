@@ -137,8 +137,8 @@ def generate_synthetic_falling_ball(
 
     df_gt = pd.DataFrame(records)
     df_gt.to_csv(output_csv_path, index=False)
-    print(f"✓ Video generado: {output_video_path} ({len(records)} cuadros útiles)")
-    print(f"✓ Ground truth exportado: {output_csv_path}")
+    print(f"[OK] Video generado: {output_video_path} ({len(records)} cuadros utiles)")
+    print(f"[OK] Ground truth exportado: {output_csv_path}")
 
 
 if __name__ == "__main__":

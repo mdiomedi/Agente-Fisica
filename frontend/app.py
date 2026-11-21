@@ -25,6 +25,12 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, ROOT)
 
 from src.pipeline import run_pipeline  # noqa: E402
+from src.report_contract import build_report_context  # noqa: E402
+from src.report_generator import (  # noqa: E402
+    check_ollama_connection,
+    generate_chat_response,
+    generate_report,
+)
 
 UPLOAD_DIR = os.path.join(ROOT, "data", "videos", "uploads")
 OUTPUT_DIR = os.path.join(ROOT, "data", "output")
@@ -133,6 +139,80 @@ def render_results(res: Dict[str, Any]) -> None:
             )
         else:
             st.warning("El video anotado no está disponible o no se pudo generar.")
+
+        st.subheader("Informe científico local")
+        report_context = build_report_context(res)
+
+        try:
+            ollama_status = check_ollama_connection(timeout_seconds=3.0)
+            configured_models = ollama_status["models"]
+            st.caption(
+                "Ollama disponible. Modelos detectados: "
+                + (", ".join(configured_models) if configured_models else "ninguno")
+            )
+        except Exception as exc:  # noqa: BLE001
+            st.warning(f"No se pudo consultar Ollama: {exc}")
+
+        report_key = f"report_{os.path.basename(res.get('dashboard_path', 'medicion'))}"
+        if st.button(
+            "Generar borrador de informe",
+            use_container_width=True,
+            key=f"btn_{report_key}",
+        ):
+            with st.spinner("Redactando informe con el modelo local..."):
+                try:
+                    st.session_state[report_key] = generate_report(report_context)
+                except Exception as exc:  # noqa: BLE001
+                    st.error(f"No se pudo generar el informe: {exc}")
+
+        report_text = st.session_state.get(report_key)
+        if report_text:
+            st.markdown(report_text)
+            st.download_button(
+                label="Descargar informe (.md)",
+                data=report_text,
+                file_name="informe_cinematica.md",
+                mime="text/markdown",
+                key=f"dl_{report_key}",
+            )
+
+        st.subheader("Chat sobre esta medición")
+        chat_key = f"chat_{os.path.basename(res.get('dashboard_path', 'medicion'))}"
+        if chat_key not in st.session_state:
+            st.session_state[chat_key] = []
+
+        for message in st.session_state[chat_key]:
+            with st.chat_message(message["role"]):
+                st.markdown(message["content"])
+
+        chat_question = st.chat_input(
+            "Consultá resultados, discrepancias o limitaciones",
+            key=f"input_{chat_key}",
+        )
+        if chat_question:
+            st.session_state[chat_key].append({
+                "role": "user",
+                "content": chat_question,
+            })
+            with st.chat_message("user"):
+                st.markdown(chat_question)
+
+            with st.chat_message("assistant"):
+                with st.spinner("Consultando el modelo local..."):
+                    try:
+                        answer = generate_chat_response(
+                            report_context,
+                            chat_question,
+                            history=st.session_state[chat_key][:-1],
+                        )
+                        st.markdown(answer)
+                        st.session_state[chat_key].append({
+                            "role": "assistant",
+                            "content": answer,
+                        })
+                    except Exception as exc:  # noqa: BLE001
+                        error_message = f"No se pudo consultar el modelo: {exc}"
+                        st.error(error_message)
 
 
 def run_with_progress(**kwargs: Any) -> Dict[str, Any]:

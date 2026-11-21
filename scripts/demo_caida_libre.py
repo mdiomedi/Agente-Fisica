@@ -89,7 +89,7 @@ def main():
 
     # Chequeo de compatibilidad z-score
     z_score = fit_res["discrepancy_g"] / fit_res["sigma_g"] if fit_res["sigma_g"] > 0 else 0
-    print(f"  Test de z-score:    z = {z_score:.2f} (criterio z <= 2: {'COMPATIBLE ✓' if z_score <= 2 else 'DESVÍO'})")
+    print(f"  Test de z-score:    z = {z_score:.2f} (criterio z <= 2: {'COMPATIBLE' if z_score <= 2 else 'DESVIO'})")
     print("-" * 50)
 
     # 5. Generar dashboard y video anotado
@@ -105,7 +105,7 @@ def main():
     )
     print(f"      Video anotado exportado en: {annotated_video_path}")
 
-    print("\n✓ DEMO FINALIZADA CON ÉXITO.")
+    print("\n[OK] DEMO FINALIZADA CON EXITO.")
     print("=" * 70)
 
 

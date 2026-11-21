@@ -1,0 +1,128 @@
+import json
+import unittest
+from unittest.mock import patch
+
+from src.report_contract import build_report_context
+from src.report_generator import (
+    build_report_prompt,
+    generate_chat_response,
+    generate_report,
+)
+
+
+class ReportGeneratorTests(unittest.TestCase):
+    def setUp(self):
+        self.result = {
+            "video_path": "data/videos/prueba.mp4",
+            "fps": 30.0,
+            "n_detected": 180,
+            "n_frames": 180,
+            "scale": 1200.0,
+            "sigma_scale": 15.62,
+            "xc": 0.5335,
+            "yc": 0.2999,
+            "r_mean": 0.2501,
+            "sigma_r": 0.0007,
+            "omega": 3.4998,
+            "sigma_omega": 0.0001,
+            "r_squared": 1.0,
+            "a_n_derivada": 3.031,
+            "a_n_cinematica": 3.062,
+            "disc_an": 0.040,
+            "disc_an_pct": 1.29,
+            "ellipticity_ratio": 0.987,
+            "perspective_valid": True,
+            "perspective_message": "",
+            "tracker_comparison": None,
+            "dashboard_path": "data/output/dashboard.png",
+            "annotated_video_path": "data/output/video.mp4",
+        }
+        self.context = build_report_context(self.result)
+
+    def test_prompt_uses_only_context(self):
+        system_prompt, user_prompt = build_report_prompt(self.context)
+        self.assertIn("No calculás métricas nuevas", system_prompt)
+        self.assertIn("0.2501", user_prompt)
+        self.assertIn("Limitaciones", user_prompt)
+
+    @patch("src.report_generator.request.urlopen")
+    def test_generate_report_accepts_valid_markdown(self, urlopen_mock):
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def read(self):
+                return json.dumps({
+                    "message": {
+                        "role": "assistant",
+                        "content": "# Informe\n\n## Limitaciones\n\nSin datos reales.",
+                    }
+                }).encode("utf-8")
+
+        urlopen_mock.return_value = Response()
+        report = generate_report(
+            self.context,
+            base_url="http://127.0.0.1:11434",
+            model="test-model",
+        )
+        self.assertIn("# Informe", report)
+        self.assertIn("Limitaciones", report)
+
+    @patch("src.report_generator.request.urlopen")
+    def test_generate_report_rejects_missing_limitations(self, urlopen_mock):
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def read(self):
+                return json.dumps({
+                    "message": {
+                        "role": "assistant",
+                        "content": "# Informe\n\nSin limitaciones.",
+                    }
+                }).encode("utf-8")
+
+        urlopen_mock.return_value = Response()
+        with self.assertRaises(RuntimeError):
+            generate_report(
+                self.context,
+                base_url="http://127.0.0.1:11434",
+                model="test-model",
+            )
+
+    @patch("src.report_generator.request.urlopen")
+    def test_chat_response_uses_context_and_history(self, urlopen_mock):
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def read(self):
+                return json.dumps({
+                    "message": {
+                        "role": "assistant",
+                        "content": "La velocidad angular ajustada es 3.4998 rad/s.",
+                    }
+                }).encode("utf-8")
+
+        urlopen_mock.return_value = Response()
+        answer = generate_chat_response(
+            self.context,
+            "¿Cuál fue la velocidad angular?",
+            history=[{"role": "assistant", "content": "Esta medición es circular."}],
+            base_url="http://127.0.0.1:11434",
+            model="test-model",
+        )
+        self.assertIn("3.4998", answer)
+
+
+if __name__ == "__main__":
+    unittest.main()
