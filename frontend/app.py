@@ -178,12 +178,37 @@ def render_results(res: Dict[str, Any]) -> None:
 
         st.subheader("Chat sobre esta medición")
         chat_key = f"chat_{os.path.basename(res.get('dashboard_path', 'medicion'))}"
+        pending_key = f"{chat_key}_pending"
         if chat_key not in st.session_state:
             st.session_state[chat_key] = []
+        if pending_key not in st.session_state:
+            st.session_state[pending_key] = None
 
         for message in st.session_state[chat_key]:
             with st.chat_message(message["role"]):
                 st.markdown(message["content"])
+
+        pending_question = st.session_state[pending_key]
+        if pending_question:
+            with st.chat_message("assistant"):
+                with st.spinner("Consultando el modelo local..."):
+                    try:
+                        answer = generate_chat_response(
+                            report_context,
+                            pending_question,
+                            history=st.session_state[chat_key],
+                        )
+                        st.session_state[chat_key].append({
+                            "role": "assistant",
+                            "content": answer,
+                        })
+                    except Exception as exc:  # noqa: BLE001
+                        st.session_state[chat_key].append({
+                            "role": "assistant",
+                            "content": f"No se pudo consultar el modelo local: {exc}",
+                        })
+            st.session_state[pending_key] = None
+            st.rerun()
 
         chat_question = st.chat_input(
             "Consultá resultados, discrepancias o limitaciones",
@@ -194,25 +219,8 @@ def render_results(res: Dict[str, Any]) -> None:
                 "role": "user",
                 "content": chat_question,
             })
-            with st.chat_message("user"):
-                st.markdown(chat_question)
-
-            with st.chat_message("assistant"):
-                with st.spinner("Consultando el modelo local..."):
-                    try:
-                        answer = generate_chat_response(
-                            report_context,
-                            chat_question,
-                            history=st.session_state[chat_key][:-1],
-                        )
-                        st.markdown(answer)
-                        st.session_state[chat_key].append({
-                            "role": "assistant",
-                            "content": answer,
-                        })
-                    except Exception as exc:  # noqa: BLE001
-                        error_message = f"No se pudo consultar el modelo: {exc}"
-                        st.error(error_message)
+            st.session_state[pending_key] = chat_question
+            st.rerun()
 
 
 def run_with_progress(**kwargs: Any) -> Dict[str, Any]:

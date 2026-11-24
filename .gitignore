@@ -63,3 +63,4 @@ data/videos/uploads/*
 # Carpetas de informacion para Copilot/Claude/ETC
 
 DocumentacionAvance/*
+ResultadosTest/*

@@ -7,6 +7,7 @@ from src.report_generator import (
     build_report_prompt,
     generate_chat_response,
     generate_report,
+    render_deterministic_report,
 )
 
 
@@ -41,9 +42,9 @@ class ReportGeneratorTests(unittest.TestCase):
 
     def test_prompt_uses_only_context(self):
         system_prompt, user_prompt = build_report_prompt(self.context)
-        self.assertIn("No calculás métricas nuevas", system_prompt)
-        self.assertIn("0.2501", user_prompt)
-        self.assertIn("Limitaciones", user_prompt)
+        self.assertIn("síntesis cualitativa", system_prompt)
+        self.assertIn("No agregás números", system_prompt)
+        self.assertIn("movimiento circular", user_prompt)
 
     @patch("src.report_generator.request.urlopen")
     def test_generate_report_accepts_valid_markdown(self, urlopen_mock):
@@ -72,7 +73,7 @@ class ReportGeneratorTests(unittest.TestCase):
         self.assertIn("Limitaciones", report)
 
     @patch("src.report_generator.request.urlopen")
-    def test_generate_report_rejects_missing_limitations(self, urlopen_mock):
+    def test_generate_report_always_keeps_limitations(self, urlopen_mock):
         class Response:
             def __enter__(self):
                 return self
@@ -84,17 +85,17 @@ class ReportGeneratorTests(unittest.TestCase):
                 return json.dumps({
                     "message": {
                         "role": "assistant",
-                        "content": "# Informe\n\nSin limitaciones.",
+                        "content": "Se completó el análisis y se muestran los resultados disponibles.",
                     }
                 }).encode("utf-8")
 
         urlopen_mock.return_value = Response()
-        with self.assertRaises(RuntimeError):
-            generate_report(
-                self.context,
-                base_url="http://127.0.0.1:11434",
-                model="test-model",
-            )
+        report = generate_report(
+            self.context,
+            base_url="http://127.0.0.1:11434",
+            model="test-model",
+        )
+        self.assertIn("## Limitaciones", report)
 
     @patch("src.report_generator.request.urlopen")
     def test_chat_response_uses_context_and_history(self, urlopen_mock):
@@ -122,6 +123,14 @@ class ReportGeneratorTests(unittest.TestCase):
             model="test-model",
         )
         self.assertIn("3.4998", answer)
+
+    def test_deterministic_report_keeps_real_metrics(self):
+        report = render_deterministic_report(self.context)
+        self.assertIn("Velocidad angular", report)
+        self.assertIn("3.4998", report)
+        self.assertIn("rad/s", report)
+        self.assertIn("No se proporcionó un archivo de Tracker", report)
+        self.assertNotIn("30.0 Hz", report)
 
 
 if __name__ == "__main__":

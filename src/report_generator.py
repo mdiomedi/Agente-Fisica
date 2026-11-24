@@ -52,23 +52,108 @@ def check_ollama_connection(
 def build_report_prompt(context: ReportContext) -> tuple[str, str]:
     system_prompt = (
         "Actuás como redactor técnico de un informe de Física experimental. "
-        "Usás exclusivamente los datos verificables proporcionados en el JSON. "
-        "No calculás métricas nuevas, no inventás valores y no modificás unidades "
-        "ni incertidumbres. Si falta información, lo indicás explícitamente. "
-        "Redactás en español científico claro y conciso. "
-        "Incluís una sección obligatoria titulada 'Limitaciones'."
+        "Redactás exclusivamente una síntesis cualitativa breve a partir de "
+        "los hechos proporcionados. No agregás números, unidades, cálculos, "
+        "conclusiones experimentales ni datos que no estén en esos hechos."
     )
 
     user_prompt = (
-        "Generá un borrador de informe en Markdown a partir del siguiente "
-        "contexto JSON. El informe debe tener: resumen ejecutivo, método, "
-        "resultados, comparación con Tracker cuando exista, interpretación "
-        "científica prudente y una sección obligatoria titulada "
-        "'Limitaciones', respaldada por los datos del JSON.\n\n"
-        "No agregues datos que no estén presentes.\n\n"
-        f"{json.dumps(context.as_dict(), ensure_ascii=False, indent=2)}"
+        "Redactá una síntesis cualitativa en español, de máximo tres "
+        "oraciones, usando solo estos hechos:\n"
+        f"- Tipo de experimento: {context.experiment_type.replace('_', ' ')}.\n"
+        "- Perspectiva: no determinada o se registró una advertencia según las limitaciones.\n"
+        f"- Comparación externa disponible: {'sí' if context.validation else 'no'}.\n"
+        "- Limitaciones registradas:\n"
+        + "\n".join(f"  - {item}" for item in context.limitations)
     )
     return system_prompt, user_prompt
+
+
+def render_deterministic_report(context: ReportContext) -> str:
+    """Construye todas las cifras y secciones de datos sin intervención del LLM."""
+    metric_labels = {
+        "fps": "FPS",
+        "n_detected": "Cuadros detectados",
+        "n_frames": "Cuadros totales",
+        "scale": "Escala espacial",
+        "xc": "Centro X",
+        "yc": "Centro Y",
+        "radius": "Radio medio",
+        "omega": "Velocidad angular",
+        "r_squared": "Coeficiente R²",
+        "a_n_derivada": "Aceleración normal derivada",
+        "a_n_cinematica": "Aceleración normal cinemática",
+        "disc_an": "Discrepancia media de aceleración normal",
+        "disc_an_pct": "Discrepancia relativa de aceleración normal",
+        "ellipticity_ratio": "Relación r_min/r_max",
+        "y_0": "Posición inicial",
+        "v_0": "Velocidad inicial",
+        "g": "Gravedad",
+        "rmse_residuals": "RMSE de residuos",
+    }
+    lines = [
+        "# Informe de Física Experimental",
+        "",
+        "## Resumen ejecutivo",
+        "",
+        f"Se procesó un video de {context.experiment_type.replace('_', ' ')}.",
+        "",
+        "## Método",
+        "",
+        "El pipeline realizó calibración espacial, seguimiento cuadro a cuadro,",
+        "procesamiento cinemático y generación de artefactos visuales.",
+        "",
+        "## Resultados",
+        "",
+        "| Parámetro | Resultado |",
+        "| --- | --- |",
+    ]
+
+    for name, metric in context.metrics.items():
+        unit = f" {metric.unit}" if metric.unit else ""
+        if metric.uncertainty is not None:
+            value = (
+                f"({metric.value:.6g} ± {metric.uncertainty:.6g}){unit}"
+            )
+        else:
+            value = f"{metric.value:.6g}{unit}"
+        lines.append(f"| {metric_labels.get(name, name)} | {value} |")
+
+    lines.extend(["", "## Comparación con Tracker", ""])
+    if context.validation:
+        lines.append("| Variable | RMSE | MAE | Sesgo | Máximo absoluto |")
+        lines.append("| --- | --- | --- | --- | --- |")
+        for name, comparison in context.validation.items():
+            lines.append(
+                "| "
+                f"{name} | "
+                f"{comparison.get('rmse', 0.0):.6g} | "
+                f"{comparison.get('mae', 0.0):.6g} | "
+                f"{comparison.get('bias', 0.0):.6g} | "
+                f"{comparison.get('max_abs_error', 0.0):.6g} |"
+            )
+    else:
+        lines.append(
+            "No se proporcionó un archivo de Tracker para validación externa."
+        )
+
+    lines.extend(["", "## Artefactos", ""])
+    if context.artifacts:
+        for name, path in context.artifacts.items():
+            lines.append(f"- {name}: `{path}`")
+    else:
+        lines.append("No se registraron rutas de artefactos.")
+
+    lines.extend(["", "## Limitaciones", ""])
+    if context.limitations:
+        for limitation in context.limitations:
+            lines.append(f"- {limitation}")
+    else:
+        lines.append(
+            "- No se registraron limitaciones adicionales en el procesamiento."
+        )
+
+    return "\n".join(lines)
 
 
 def generate_report(
@@ -87,6 +172,7 @@ def generate_report(
         else float(config["timeout_seconds"])
     )
 
+    deterministic_report = render_deterministic_report(context)
     system_prompt, user_prompt = build_report_prompt(context)
     body = json.dumps({
         "model": selected_model,
@@ -124,15 +210,19 @@ def generate_report(
     if not isinstance(message, dict) or not isinstance(message.get("content"), str):
         raise RuntimeError("Ollama no devolvió contenido de mensaje válido.")
 
-    report = message["content"].strip()
-    if not report:
-        raise RuntimeError("El modelo devolvió un informe vacío.")
-    if "Limitaciones" not in report:
-        raise RuntimeError(
-            "El informe generado no contiene la sección obligatoria "
-            "'Limitaciones'."
-        )
-    return report
+    synthesis = message["content"].strip()
+    if not synthesis:
+        synthesis = "El procesamiento fue completado y los resultados se muestran en las secciones anteriores."
+    if any(character.isdigit() for character in synthesis):
+        synthesis = "El procesamiento fue completado y los resultados se muestran en las secciones anteriores."
+    if len(synthesis) > 900:
+        synthesis = synthesis[:900].rsplit(" ", 1)[0] + "."
+
+    return (
+        deterministic_report
+        + "\n\n## Síntesis de interpretación\n\n"
+        + synthesis
+    )
 
 
 def generate_chat_response(
@@ -159,11 +249,11 @@ def generate_chat_response(
 
     system_prompt = (
         "Actuás como asistente técnico de un análisis de cinemática. "
-        "Respondés exclusivamente con los datos del contexto JSON. "
-        "No calculás métricas nuevas, no inventás valores y no inferís "
-        "condiciones experimentales que no estén respaldadas por el contexto. "
-        "Si una pregunta requiere datos no disponibles, decís que no pueden "
-        "responderse con esta medición."
+        "Respondé en máximo tres oraciones breves, claras y naturales. "
+        "Usá solamente los datos verificables proporcionados. "
+        "No calculés métricas nuevas, no mencionés datos JSON internos, "
+        "no inventés resultados y no hagás referencias técnicas al prompt. "
+        "Si falta información, indicá que no está disponible."
     )
 
     messages = [{"role": "system", "content": system_prompt}]
@@ -177,9 +267,11 @@ def generate_chat_response(
     messages.append({
         "role": "user",
         "content": (
-            "Contexto JSON de la medición:\n"
+            "Datos verificables de la medición:\n"
             f"{json.dumps(context.as_dict(), ensure_ascii=False, indent=2)}\n\n"
-            f"Pregunta: {clean_question}"
+            f"Pregunta: {clean_question}\n"
+            "Respondé en uno o dos párrafos breves. "
+            "No uses expresiones como \"según el JSON\"."
         ),
     })
 
@@ -219,4 +311,8 @@ def generate_chat_response(
     answer = message["content"].strip()
     if not answer:
         raise RuntimeError("El modelo devolvió una respuesta vacía.")
+    answer = answer.replace("según el JSON", "según los datos disponibles")
+    answer = answer.replace("según el contexto JSON", "según los datos disponibles")
+    if len(answer) > 700:
+        answer = answer[:700].rsplit(" ", 1)[0] + "."
     return answer
