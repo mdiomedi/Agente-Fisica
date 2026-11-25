@@ -183,7 +183,7 @@ print(f"Discrepancia en Velocidad: RMSE = {comp_w['rmse']:.4f} rad/s (Relativo: 
 ```python
 from src.visualizer import plot_kinematics_dashboard, render_annotated_video
 
-# 1. Guardar panel de 6 gráficos de alta resolución
+# 1. Guardar panel de 8 gráficos de alta resolución
 plot_kinematics_dashboard(
     df=df_kin,
     xc=xc,

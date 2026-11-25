@@ -232,16 +232,18 @@ def plot_kinematics_dashboard(
     save_path: Optional[str] = None,
 ) -> plt.Figure:
     """
-    Genera un panel de 6 gráficos de alta resolución con las magnitudes cinemáticas de movimiento circular:
+    Genera un panel de 8 gráficos de alta resolución con las magnitudes cinemáticas de movimiento circular:
     1. Trayectoria (x, y) con círculo y centro ajustados.
     2. Radio R(t) vs tiempo (control de perspectiva).
     3. Posición angular theta(t) vs tiempo con ajuste por cuadrados mínimos.
     4. Velocidad angular omega(t) cruda vs filtrada.
     5. Aceleración centrípeta: derivada vs formula cinematica omega^2 * R.
     6. Discrepancia residual de la aceleración centrípeta.
+    7. Posición horizontal x(t) vs tiempo (cruda vs filtrada).
+    8. Posición vertical y(t) vs tiempo (cruda vs filtrada).
     """
-    fig, axes = plt.subplots(3, 2, figsize=(15, 16))
-    plt.subplots_adjust(hspace=0.35, wspace=0.25)
+    fig, axes = plt.subplots(4, 2, figsize=(15, 20))
+    plt.subplots_adjust(hspace=0.32, wspace=0.25)
 
     t = df["t"].values
 
@@ -347,6 +349,24 @@ def plot_kinematics_dashboard(
     ax6.set_title("6. Residuos del Contraste Físico de Aceleración", fontweight="bold")
     ax6.grid(True, linestyle="--", alpha=0.6)
     ax6.legend(loc="upper right", fontsize=9)
+
+    ax7 = axes[3, 0]
+    ax7.plot(t, df["x"], "b.", markersize=3, alpha=0.5, label="x medido (crudo)")
+    ax7.plot(t, df["x_filt"], "b-", linewidth=2, label="x filtrado (Savitzky-Golay)")
+    ax7.set_xlabel("Tiempo t [s]")
+    ax7.set_ylabel("Posición horizontal x [m]")
+    ax7.set_title("7. Posición Horizontal x(t) vs. Tiempo", fontweight="bold")
+    ax7.grid(True, linestyle="--", alpha=0.6)
+    ax7.legend(loc="upper right", fontsize=9)
+
+    ax8 = axes[3, 1]
+    ax8.plot(t, df["y"], "b.", markersize=3, alpha=0.5, label="y medido (crudo)")
+    ax8.plot(t, df["y_filt"], "b-", linewidth=2, label="y filtrado (Savitzky-Golay)")
+    ax8.set_xlabel("Tiempo t [s]")
+    ax8.set_ylabel("Posición vertical y [m]")
+    ax8.set_title("8. Posición Vertical y(t) vs. Tiempo", fontweight="bold")
+    ax8.grid(True, linestyle="--", alpha=0.6)
+    ax8.legend(loc="upper right", fontsize=9)
 
     plt.suptitle("Línea III (Grupo 6) - Análisis Cinemático de Movimiento Circular", fontsize=16, fontweight="bold")
 
