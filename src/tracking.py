@@ -91,6 +91,157 @@ def detect_marker_hsv(
     return float(cx), float(cy), float(area), float(sigma_px)
 
 
+def _hsv_range_from_pixels(
+    hsv_pixels: np.ndarray,
+) -> Tuple[str, Tuple[int, int, int], Tuple[int, int, int], Tuple[int, int, int]]:
+    """
+    Deriva un preset ('red' si envuelve 0/180) o un rango HSV robusto (lower, upper)
+    a partir de una muestra de píxeles HSV (Nx3).
+    """
+    h_vals = hsv_pixels[:, 0].astype(float)
+    s_vals = hsv_pixels[:, 1].astype(float)
+    v_vals = hsv_pixels[:, 2].astype(float)
+
+    h_med = int(round(float(np.median(h_vals))))
+    s_med = int(round(float(np.median(s_vals))))
+    v_med = int(round(float(np.median(v_vals))))
+
+    # Caso especial del rojo en OpenCV HSV (matiz circular en extremos 0-12 y 165-180)
+    red_ratio = float(np.mean((h_vals <= 12) | (h_vals >= 165)))
+    if red_ratio >= 0.6 and s_med >= 60 and v_med >= 50:
+        return "red", (0, 70, 50), (12, 255, 255), (h_med, s_med, v_med)
+
+    h_p10, h_p90 = np.percentile(h_vals, [10, 90])
+    s_p10 = float(np.percentile(s_vals, 10))
+    v_p10 = float(np.percentile(v_vals, 10))
+
+    h_lo = int(max(0, round(h_p10) - 14))
+    h_hi = int(min(179, round(h_p90) + 14))
+    s_lo = int(max(40, round(s_p10) - 65))
+    v_lo = int(max(40, round(v_p10) - 65))
+
+    return "custom", (h_lo, s_lo, v_lo), (h_hi, 255, 255), (h_med, s_med, v_med)
+
+
+def sample_hsv_at_point(
+    frame_bgr: np.ndarray,
+    cx: int,
+    cy: int,
+    patch_radius: int = 4,
+) -> Dict[str, Any]:
+    """
+    Muestrea un parche local alrededor de (cx, cy) en espacio HSV para calibrar
+    el color del marcador con un solo clic (modo cuentagotas).
+    """
+    h_img, w_img = frame_bgr.shape[:2]
+    x1 = max(0, cx - patch_radius)
+    x2 = min(w_img, cx + patch_radius + 1)
+    y1 = max(0, cy - patch_radius)
+    y2 = min(h_img, cy + patch_radius + 1)
+
+    patch_hsv = cv2.cvtColor(frame_bgr[y1:y2, x1:x2], cv2.COLOR_BGR2HSV).reshape(-1, 3)
+    preset, lower, upper, med = _hsv_range_from_pixels(patch_hsv)
+    return {
+        "color_preset": preset,
+        "hsv_lower": lower,
+        "hsv_upper": upper,
+        "median_hsv": med,
+        "point": (int(cx), int(cy)),
+    }
+
+
+def auto_detect_marker_hsv(
+    video_path: str,
+    ref_frame_bgr: Optional[np.ndarray] = None,
+    n_samples: int = 15,
+    min_area: float = 15.0,
+    max_area: float = 50000.0,
+) -> Optional[Dict[str, Any]]:
+    """
+    Detecta automáticamente el marcador en movimiento comparando cuadros contra
+    el fondo mediano temporal y derivando su rango de color HSV.
+    Prioriza contornos móviles con mayor saturación de color (stickers/marcas).
+    """
+    cap = cv2.VideoCapture(video_path)
+    if not cap.isOpened():
+        return None
+
+    total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    if total_frames < 3:
+        cap.release()
+        return None
+
+    indices = np.linspace(0, total_frames - 1, num=min(n_samples, total_frames), dtype=int)
+    sampled_frames: List[np.ndarray] = []
+    for idx in indices:
+        cap.set(cv2.CAP_PROP_POS_FRAMES, int(idx))
+        ret, frm = cap.read()
+        if ret and frm is not None:
+            sampled_frames.append(frm)
+    cap.release()
+
+    if len(sampled_frames) < 3:
+        return None
+
+    # Fondo estático estimado por mediana temporal pixel a pixel
+    bg_median = np.median(np.stack(sampled_frames, axis=0), axis=0).astype(np.uint8)
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+
+    candidates = [ref_frame_bgr] if ref_frame_bgr is not None else []
+    candidates.extend(sampled_frames[len(sampled_frames) // 2 :] + sampled_frames[: len(sampled_frames) // 2])
+
+    for frame in candidates:
+        diff_gray = cv2.cvtColor(cv2.absdiff(frame, bg_median), cv2.COLOR_BGR2GRAY)
+        _, fg_mask = cv2.threshold(diff_gray, 25, 255, cv2.THRESH_BINARY)
+        fg_mask = cv2.morphologyEx(fg_mask, cv2.MORPH_OPEN, kernel)
+        fg_mask = cv2.morphologyEx(fg_mask, cv2.MORPH_CLOSE, kernel)
+
+        contours, _ = cv2.findContours(fg_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        valid = [c for c in contours if min_area <= cv2.contourArea(c) <= max_area]
+        if not valid:
+            continue
+
+        frame_hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+        best_contour = None
+        best_score = -1.0
+        best_pixels = None
+
+        for cnt in valid:
+            area = cv2.contourArea(cnt)
+            c_mask = np.zeros(fg_mask.shape, dtype=np.uint8)
+            cv2.drawContours(c_mask, [cnt], -1, 255, -1)
+            pixels = frame_hsv[c_mask > 0]
+            if len(pixels) == 0:
+                continue
+            mean_sat = float(np.mean(pixels[:, 1]))
+            # Priorizar objetos móviles coloridos (alta saturación) y de tamaño consistente
+            score = (mean_sat + 15.0) * np.sqrt(area)
+            if score > best_score:
+                best_score = score
+                best_contour = cnt
+                best_pixels = pixels
+
+        if best_contour is not None and best_pixels is not None:
+            # Descartar bordes poco saturados si el centro del marcador es colorido
+            saturated = best_pixels[best_pixels[:, 1] >= 40]
+            use_pixels = saturated if len(saturated) >= max(5, len(best_pixels) // 4) else best_pixels
+
+            preset, lower, upper, med = _hsv_range_from_pixels(use_pixels)
+            m = cv2.moments(best_contour)
+            cx = float(m["m10"] / m["m00"]) if m["m00"] else 0.0
+            cy = float(m["m01"] / m["m00"]) if m["m00"] else 0.0
+            return {
+                "color_preset": preset,
+                "hsv_lower": lower,
+                "hsv_upper": upper,
+                "median_hsv": med,
+                "centroid": (cx, cy),
+                "area": float(cv2.contourArea(best_contour)),
+            }
+
+    return None
+
+
 class VideoTracker:
     """
     Procesador offline de videos pregrabados para extracción de trayectoria.
