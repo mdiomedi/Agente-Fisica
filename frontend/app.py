@@ -158,7 +158,7 @@ def render_force_results(res: Dict[str, Any]) -> None:
     diagram_path = res.get("force_diagram_path")
     if diagram_path and os.path.exists(diagram_path):
         st.markdown("##### 📐 Diagrama de cuerpo libre")
-        st.image(diagram_path, use_container_width=True)
+        st.image(diagram_path, width="stretch")
         with open(diagram_path, "rb") as diagram_file:
             st.download_button(
                 label="⬇️ Descargar diagrama de fuerzas (.png)",
@@ -253,7 +253,7 @@ def render_results(res: Dict[str, Any]) -> None:
         st.markdown("##### 📊 Dashboard de gráficos cinemáticos")
         dash_path = res.get("dashboard_path")
         if dash_path and os.path.exists(dash_path):
-            st.image(dash_path, use_container_width=True)
+            st.image(dash_path, width="stretch")
             with open(dash_path, "rb") as df_f:
                 st.download_button(
                     label="⬇️ Descargar dashboard (.png)",
@@ -296,7 +296,7 @@ def render_results(res: Dict[str, Any]) -> None:
     report_key = f"report_{os.path.basename(res.get('dashboard_path', 'medicion'))}"
     if st.button(
         "Generar borrador de informe",
-        use_container_width=True,
+        width="stretch",
         key=f"btn_{report_key}",
     ):
         with st.spinner("Redactando informe con el modelo local..."):
@@ -672,16 +672,16 @@ with tab_upload:
                 c_btn1, c_btn2, c_btn_rst = st.columns([1, 1, 1])
                 with c_btn1:
                     p1_label = f"🎯 Marcar P1 {p1 if p1 else '(Extremo A)'}"
-                    if st.button(p1_label, type="primary" if target == "P1" else "secondary", use_container_width=True):
+                    if st.button(p1_label, type="primary" if target == "P1" else "secondary", width="stretch"):
                         st.session_state["calib_target"] = "P1"
                         st.rerun()
                 with c_btn2:
                     p2_label = f"🎯 Marcar P2 {p2 if p2 else '(Extremo B)'}"
-                    if st.button(p2_label, type="primary" if target == "P2" else "secondary", use_container_width=True):
+                    if st.button(p2_label, type="primary" if target == "P2" else "secondary", width="stretch"):
                         st.session_state["calib_target"] = "P2"
                         st.rerun()
                 with c_btn_rst:
-                    if st.button("🔄 Reiniciar ambos puntos", use_container_width=True):
+                    if st.button("🔄 Reiniciar ambos puntos", width="stretch"):
                         st.session_state["calib_p1"] = None
                         st.session_state["calib_p2"] = None
                         st.session_state["calib_target"] = "P1"
@@ -723,7 +723,7 @@ with tab_upload:
                 # Componente interactivo para capturar clicks sobre la imagen
                 click = streamlit_image_coordinates(
                     vis_rgb,
-                    use_column_width=True,
+                    width="stretch",
                     cursor="crosshair",
                     image_format="JPEG",
                     jpeg_quality=85,
@@ -791,7 +791,7 @@ with tab_upload:
         st.markdown("### 3. Procesar y analizar cinemática")
         c_proc, c_clean = st.columns([2, 1])
         with c_proc:
-            if st.button("🚀 Procesar video", type="primary", use_container_width=True):
+            if st.button("🚀 Procesar video", type="primary", width="stretch"):
                 tracker_path = save_tracker_file()
                 try:
                     res = run_with_progress(**base_kwargs(active_video_path, tracker_path))
@@ -800,7 +800,7 @@ with tab_upload:
                     st.error(f"No se pudo procesar el video: {exc}")
         with c_clean:
             if st.session_state.get("pipeline_results") is not None:
-                if st.button("🗑️ Limpiar resultados", use_container_width=True):
+                if st.button("🗑️ Limpiar resultados", width="stretch"):
                     st.session_state["pipeline_results"] = None
                     st.rerun()
 
@@ -820,7 +820,7 @@ with tab_demo:
     c_demo_circ, c_demo_free, c_clear_demo = st.columns([1, 1, 1])
 
     with c_demo_circ:
-        if st.button("🧪 Demo circular", type="primary", use_container_width=True):
+        if st.button("🧪 Demo circular", type="primary", width="stretch"):
             from scripts.generate_synthetic_video import generate_synthetic_circular_video
 
             with st.spinner("Generando video circular sintético..."):
@@ -849,7 +849,7 @@ with tab_demo:
                 st.error(f"Falló la demo circular: {exc}")
 
     with c_demo_free:
-        if st.button("🧪 Demo caída libre", type="primary", use_container_width=True):
+        if st.button("🧪 Demo caída libre", type="primary", width="stretch"):
             from scripts.generate_synthetic_falling_ball import generate_synthetic_falling_ball
 
             with st.spinner("Generando video de caída libre..."):
@@ -878,7 +878,7 @@ with tab_demo:
 
     with c_clear_demo:
         if st.session_state.get("demo_results") is not None:
-            if st.button("🗑️ Limpiar demo", use_container_width=True):
+            if st.button("🗑️ Limpiar demo", width="stretch"):
                 st.session_state["demo_results"] = None
                 st.rerun()
 

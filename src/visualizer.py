@@ -185,6 +185,7 @@ def plot_force_diagram(
         if directory:
             os.makedirs(directory, exist_ok=True)
         fig.savefig(save_path, dpi=300, bbox_inches="tight")
+        plt.close(fig)
 
     return fig
 
@@ -360,6 +361,7 @@ def plot_free_fall_dashboard(
     if save_path:
         os.makedirs(os.path.dirname(save_path), exist_ok=True)
         fig.savefig(save_path, dpi=300, bbox_inches="tight")
+        plt.close(fig)
 
     return fig
 
@@ -525,7 +527,7 @@ def plot_kinematics_dashboard(
     ax1.set_xlabel("x [m]")
     ax1.set_ylabel("y [m]")
     ax1.set_title("1. Trayectoria en el Plano (x, y)", fontweight="bold")
-    ax1.set_aspect("equal", "datalim")
+    ax1.set_aspect("equal", adjustable="box")
     ax1.grid(True, linestyle="--", alpha=0.6)
     ax1.legend(loc="upper right", fontsize=9)
 
@@ -678,6 +680,7 @@ def plot_kinematics_dashboard(
     if save_path:
         os.makedirs(os.path.dirname(save_path), exist_ok=True)
         fig.savefig(save_path, dpi=300, bbox_inches="tight")
+        plt.close(fig)
 
     return fig
 
