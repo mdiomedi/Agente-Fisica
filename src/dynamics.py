@@ -1,8 +1,9 @@
 """Cálculo de fuerzas a partir de la cinemática medida.
 
-Este módulo no identifica fuerzas individuales (tensión, normal, fricción):
-informa la fuerza resultante que exige la aceleración medida y, cuando el
-tipo de movimiento lo permite, la fuerza de restricción requerida.
+El módulo informa la fuerza resultante que exige la aceleración medida y,
+según el tipo de movimiento y el modelo de contacto elegido, fuerzas
+individuales **inferidas** (tensión, normal, fricción requerida, arrastre).
+Ninguna de ellas se mide directamente: se despeñan del modelo de contacto.
 
 Convenciones:
 - ``x`` hacia la derecha, ``y`` hacia arriba, en metros.
@@ -29,18 +30,24 @@ MOTION_TYPES: Dict[str, Dict[str, Any]] = {
         "family": "circular",
         "plane": "horizontal",
         "experiment_type": "movimiento_circular",
+        "contact_models": ("hilo", "superficie", "generico"),
+        "default_contact_model": "generico",
     },
     "circular_vertical": {
         "label": "Circular en plano vertical",
         "family": "circular",
         "plane": "vertical",
         "experiment_type": "movimiento_circular",
+        "contact_models": ("hilo", "superficie", "generico"),
+        "default_contact_model": "generico",
     },
     "caida_libre": {
         "label": "Caída libre",
         "family": "free_fall",
         "plane": None,
         "experiment_type": "caida_libre",
+        "contact_models": ("aire", "generico"),
+        "default_contact_model": "generico",
     },
 }
 
@@ -58,6 +65,29 @@ def get_motion_spec(motion_type: str) -> Dict[str, Any]:
             f"Disponibles: {', '.join(available_motion_types())}."
         )
     return MOTION_TYPES[motion_type]
+
+
+def available_contact_models(motion_type: str) -> Tuple[str, ...]:
+    """Devuelve los modelos de contacto válidos para un tipo de movimiento."""
+    return tuple(get_motion_spec(motion_type)["contact_models"])
+
+
+def normalize_contact_model(
+    motion_type: str,
+    contact_model: Optional[str] = None,
+) -> str:
+    """Valida y normaliza el modelo de contacto (o devuelve el default)."""
+    spec = get_motion_spec(motion_type)
+    allowed = spec["contact_models"]
+    if contact_model is None:
+        return str(spec["default_contact_model"])
+    model = str(contact_model).strip().lower()
+    if model not in allowed:
+        raise ValueError(
+            f"Modelo de contacto {contact_model!r} no válido para "
+            f"{motion_type!r}. Disponibles: {', '.join(allowed)}."
+        )
+    return model
 
 
 def _finite_float(value: Any, name: str) -> float:
@@ -100,6 +130,12 @@ def _metric(value: float, uncertainty: float, unit: str) -> Dict[str, Any]:
     }
 
 
+def _row_at(df: pd.DataFrame, frame_index: Optional[int]) -> pd.Series:
+    index = len(df) // 2 if frame_index is None else int(frame_index)
+    index = max(0, min(index, len(df) - 1))
+    return df.iloc[index], index
+
+
 # Columnas calculadas: siempre en N/kg; las de N solo si hay masa.
 _SPECIFIC_TO_NEWTONS = {
     "f_especifica_n_N_por_kg": "f_n_N",
@@ -119,13 +155,16 @@ def compute_force_columns(
     mass_kg: Optional[float] = None,
     sigma_mass_kg: Optional[float] = None,
     g_m_s2: float = G_LOCAL,
+    contact_model: Optional[str] = None,
 ) -> pd.DataFrame:
     """Agrega columnas de fuerza por cuadro al DataFrame cinemático.
 
     Requiere las columnas que ``src.kinematics.compute_circular_kinematics``
     (o ``compute_cartesian_kinematics``) ya produce. No modifica la entrada.
+    En caída libre ``g_m_s2`` es la gravedad de referencia, no la experimental.
     """
     spec = get_motion_spec(motion_type)
+    normalize_contact_model(motion_type, contact_model)
     g = _finite_float(g_m_s2, "g_m_s2")
     if g <= 0.0:
         raise ValueError("g_m_s2 debe ser mayor que cero.")
@@ -183,6 +222,7 @@ def compute_force_columns(
         out["f_restriccion_t_N_por_kg"] = ft_esp - peso_t
 
     elif spec["family"] == "free_fall":
+        # Peso con g de referencia; la aceleración medida se guarda aparte.
         out["f_peso_y_N_por_kg"] = -g
         out["f_neta_y_N_por_kg"] = -g
         out["f_restriccion_y_N_por_kg"] = 0.0
@@ -212,21 +252,31 @@ def summarize_forces(
     g_m_s2: float = G_LOCAL,
     sigma_g_m_s2: Optional[float] = 0.0,
     frame_index: Optional[int] = None,
+    contact_model: Optional[str] = None,
+    mu: Optional[float] = None,
 ) -> Dict[str, Dict[str, Any]]:
     """Resume las fuerzas con valor, incerteza y unidad.
 
     ``metrics`` puede contener ``omega``, ``sigma_omega``, ``r_mean``,
     ``sigma_r``, ``a_tangencial_medio`` y ``sigma_a_tangencial`` para usar la
-    propagación analítica en lugar de la dispersión muestral.
+    propagación analítica en lugar de la dispersión muestral. En caída libre
+    acepta además ``g`` y ``sigma_g`` como valor experimental del ajuste;
+    ``g_m_s2`` se interpreta entonces como gravedad de referencia.
+
+    Las claves ``f_tension``, ``f_normal_contacto``, ``f_friccion_requerida``,
+    ``f_friccion_max``, ``margen_friccion`` y ``f_arrastre`` son **inferidas**
+    del modelo de contacto indicado.
     """
     spec = get_motion_spec(motion_type)
+    model = normalize_contact_model(motion_type, contact_model)
     g = _finite_float(g_m_s2, "g_m_s2")
     if g <= 0.0:
         raise ValueError("g_m_s2 debe ser mayor que cero.")
-    sigma_g = _sigma(sigma_g_m_s2, "sigma_g_m_s2")
+    sigma_g_ref = _sigma(sigma_g_m_s2, "sigma_g_m_s2")
     mass = _mass_factor(mass_kg)
     sigma_mass = _sigma(sigma_mass_kg, "sigma_mass_kg")
     unit = "N" if mass_kg is not None else "N/kg"
+    metrics = metrics or {}
 
     if spec["family"] == "circular":
         required = [
@@ -279,15 +329,13 @@ def summarize_forces(
             sigma_f_neta = sqrt(sigma_f_n ** 2 + sigma_f_t ** 2)
 
         f_peso = mass * g
-        sigma_f_peso = sqrt((g * sigma_mass) ** 2 + (mass * sigma_g) ** 2)
+        sigma_f_peso = sqrt((g * sigma_mass) ** 2 + (mass * sigma_g_ref) ** 2)
 
         if spec["plane"] == "horizontal":
             f_restriccion = f_neta
             sigma_f_restriccion = sigma_f_neta
         else:
-            index = len(df_forces) // 2 if frame_index is None else int(frame_index)
-            index = max(0, min(index, len(df_forces) - 1))
-            row = df_forces.iloc[index]
+            row, _ = _row_at(df_forces, frame_index)
             rn = mass * float(row["f_restriccion_n_N_por_kg"])
             rt = mass * float(row["f_restriccion_t_N_por_kg"])
             f_restriccion = sqrt(rn ** 2 + rt ** 2)
@@ -295,7 +343,7 @@ def summarize_forces(
                 sigma_f_n ** 2 + sigma_f_t ** 2 + sigma_f_peso ** 2
             )
 
-        return {
+        summary = {
             "f_neta": _metric(f_neta, sigma_f_neta, unit),
             "f_normal": _metric(f_n, sigma_f_n, unit),
             "f_tangencial": _metric(f_t, sigma_f_t, unit),
@@ -305,23 +353,91 @@ def summarize_forces(
             ),
         }
 
-    # Caída libre: la resultante se atribuye al peso (arrastre despreciado).
+        if model == "hilo":
+            if spec["plane"] == "horizontal":
+                tension = f_n
+                sigma_tension = sigma_f_n
+            else:
+                tension = f_restriccion
+                sigma_tension = sigma_f_restriccion
+            summary["f_tension"] = _metric(tension, sigma_tension, unit)
+
+        elif model == "superficie":
+            row, _ = _row_at(df_forces, frame_index)
+            if spec["plane"] == "horizontal":
+                # El peso se balancea con la normal de la superficie;
+                # la fricción provee la resultante en el plano.
+                normal_contacto = f_peso
+                sigma_normal = sigma_f_peso
+                friccion_req = f_neta
+                sigma_friccion = sigma_f_neta
+            else:
+                # Plano vertical: la normal es radial y la fricción tangencial.
+                rn = mass * float(row["f_restriccion_n_N_por_kg"])
+                rt = mass * float(row["f_restriccion_t_N_por_kg"])
+                normal_contacto = abs(rn)
+                friccion_req = abs(rt)
+                sigma_normal = sqrt(sigma_f_n ** 2 + sigma_f_peso ** 2)
+                sigma_friccion = sqrt(sigma_f_t ** 2 + sigma_f_peso ** 2)
+
+            summary["f_normal_contacto"] = _metric(
+                normal_contacto, sigma_normal, unit
+            )
+            summary["f_friccion_requerida"] = _metric(
+                friccion_req, sigma_friccion, unit
+            )
+            if mu is not None:
+                mu_val = _sigma(mu, "mu")
+                f_max = mu_val * normal_contacto
+                sigma_f_max = mu_val * sigma_normal
+                summary["f_friccion_max"] = _metric(
+                    f_max, sigma_f_max, unit
+                )
+                summary["margen_friccion"] = _metric(
+                    f_max - friccion_req,
+                    sqrt(sigma_f_max ** 2 + sigma_friccion ** 2),
+                    unit,
+                )
+
+        return summary
+
+    # Caída libre: peso con g de referencia, resultante con g experimental.
+    g_exp = _finite_float(metrics.get("g", g), "g")
+    sigma_g_exp = _sigma(metrics.get("sigma_g"), "sigma_g")
     f_peso = mass * g
-    sigma_f_peso = sqrt((g * sigma_mass) ** 2 + (mass * sigma_g) ** 2)
-    return {
-        "f_neta": _metric(f_peso, sigma_f_peso, unit),
+    sigma_f_peso = sqrt((g * sigma_mass) ** 2 + (mass * sigma_g_ref) ** 2)
+    f_neta = mass * g_exp
+    sigma_f_neta = sqrt(
+        (g_exp * sigma_mass) ** 2 + (mass * sigma_g_exp) ** 2
+    )
+    summary = {
+        "f_neta": _metric(f_neta, sigma_f_neta, unit),
         "f_peso": _metric(f_peso, sigma_f_peso, unit),
         "f_restriccion": _metric(0.0, 0.0, unit),
     }
+
+    if model == "aire":
+        arrastre = mass * (g - g_exp)  # positivo = hacia arriba
+        sigma_arrastre = sqrt(
+            ((g - g_exp) * sigma_mass) ** 2
+            + (mass * sqrt(sigma_g_ref ** 2 + sigma_g_exp ** 2)) ** 2
+        )
+        summary["f_arrastre"] = _metric(arrastre, sigma_arrastre, unit)
+        summary["g_referencia"] = _metric(g, sigma_g_ref, "m/s²")
+
+    return summary
 
 
 def force_limitations(
     motion_type: str,
     mass_kg: Optional[float] = None,
     g_m_s2: float = G_LOCAL,
+    contact_model: Optional[str] = None,
+    mu: Optional[float] = None,
 ) -> Tuple[str, ...]:
     """Limitaciones a registrar en el informe para el tipo de movimiento."""
     spec = get_motion_spec(motion_type)
+    model = normalize_contact_model(motion_type, contact_model)
     g = _finite_float(g_m_s2, "g_m_s2")
     limitations = []
 
@@ -332,21 +448,47 @@ def force_limitations(
         )
 
     if spec["family"] == "circular":
-        limitations.append(
-            "No se identifican fuerzas individuales (tensión, normal, "
-            "fricción): se informa la fuerza de restricción requerida a "
-            "partir de la aceleración medida."
-        )
+        if model == "hilo":
+            limitations.append(
+                "La tensión es inferida: es la fuerza requerida por la "
+                "aceleración medida, no una medición directa. Se supone un "
+                "hilo que solo tracciona; una componente radial negativa no "
+                "sería realizable con ese modelo."
+            )
+        elif model == "superficie":
+            limitations.append(
+                "La normal y la fricción son inferidas del modelo de "
+                "contacto, no medidas directamente."
+            )
+            if mu is not None:
+                mu_val = _sigma(mu, "mu")
+                limitations.append(
+                    f"El coeficiente de fricción μ = {mu_val:.3g} fue "
+                    "supuesto por el usuario, no medido experimentalmente."
+                )
+        else:
+            limitations.append(
+                "No se identifican fuerzas individuales (tensión, normal, "
+                "fricción): se informa la fuerza de restricción requerida a "
+                "partir de la aceleración medida."
+            )
         if spec["plane"] == "vertical":
             limitations.append(
                 "La componente del peso se calcula con g = "
                 f"{g:.5f} m/s² y la convención theta = atan2(y - yc, x - xc)."
             )
     else:
-        limitations.append(
-            "Se desprecia la resistencia del aire; la resultante se atribuye "
-            "al peso."
-        )
+        if model == "aire":
+            limitations.append(
+                "El arrastre se estima como m·(g_referencia − g_experimental) "
+                "y supone resistencia del aire vertical. Es un valor "
+                "inferido, no medido."
+            )
+        else:
+            limitations.append(
+                "Se desprecia la resistencia del aire; la resultante se "
+                "atribuye al peso."
+            )
 
     return tuple(dict.fromkeys(limitations))
 
@@ -357,6 +499,9 @@ def get_diagram_vectors(
     mass_kg: Optional[float] = None,
     frame_index: Optional[int] = None,
     g_m_s2: float = G_LOCAL,
+    g_exp_m_s2: Optional[float] = None,
+    contact_model: Optional[str] = None,
+    mu: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Vectores (en coordenadas físicas) para dibujar el esquema de fuerzas.
 
@@ -364,13 +509,12 @@ def get_diagram_vectors(
     componentes ya incluyen la masa si se proporcionó.
     """
     spec = get_motion_spec(motion_type)
+    model = normalize_contact_model(motion_type, contact_model)
     g = _finite_float(g_m_s2, "g_m_s2")
     mass = _mass_factor(mass_kg)
     unit = "N" if mass_kg is not None else "N/kg"
 
-    index = len(df_forces) // 2 if frame_index is None else int(frame_index)
-    index = max(0, min(index, len(df_forces) - 1))
-    row = df_forces.iloc[index]
+    row, index = _row_at(df_forces, frame_index)
 
     point = None
     if "x" in df_forces.columns and "y" in df_forces.columns:
@@ -395,35 +539,64 @@ def get_diagram_vectors(
             mass * float(row["f_especifica_y_N_por_kg"]),
             "resultante",
         )
-        if spec["plane"] == "vertical":
-            add_arrow("Peso", 0.0, -mass * g, "peso")
-            add_arrow(
-                "Restricción requerida",
-                mass * (
-                    float(row["f_restriccion_n_N_por_kg"]) * float(row["un_x"])
-                    + float(row["f_restriccion_t_N_por_kg"]) * float(row["ut_x"])
-                ),
-                mass * (
-                    float(row["f_restriccion_n_N_por_kg"]) * float(row["un_y"])
-                    + float(row["f_restriccion_t_N_por_kg"]) * float(row["ut_y"])
-                ),
-                "restriccion",
-            )
-        else:
-            add_arrow("Peso", 0.0, -mass * g, "peso")
+        add_arrow("Peso", 0.0, -mass * g, "peso")
+
+        rn = float(row["f_restriccion_n_N_por_kg"])
+        rt = float(row["f_restriccion_t_N_por_kg"])
+        un_x = float(row["un_x"])
+        un_y = float(row["un_y"])
+        ut_x = float(row["ut_x"])
+        ut_y = float(row["ut_y"])
+
+        if spec["plane"] == "horizontal":
             add_arrow("Normal", 0.0, mass * g, "normal")
+
+        if model == "superficie":
+            if spec["plane"] == "horizontal":
+                add_arrow(
+                    "Fricción requerida",
+                    mass * float(row["f_especifica_x_N_por_kg"]),
+                    mass * float(row["f_especifica_y_N_por_kg"]),
+                    "friccion",
+                )
+            else:
+                add_arrow(
+                    "Normal (contacto)",
+                    mass * rn * un_x,
+                    mass * rn * un_y,
+                    "normal",
+                )
+                add_arrow(
+                    "Fricción requerida",
+                    mass * rt * ut_x,
+                    mass * rt * ut_y,
+                    "friccion",
+                )
+        else:
+            label = "Tensión requerida" if model == "hilo" else "Restricción requerida"
+            kind = "tension" if model == "hilo" else "restriccion"
             add_arrow(
-                "Restricción requerida",
-                mass * float(row["f_especifica_x_N_por_kg"]),
-                mass * float(row["f_especifica_y_N_por_kg"]),
-                "restriccion",
+                label,
+                mass * (rn * un_x + rt * ut_x),
+                mass * (rn * un_y + rt * ut_y),
+                kind,
             )
     else:
+        g_plot = g if g_exp_m_s2 is None else _finite_float(g_exp_m_s2, "g_exp_m_s2")
         add_arrow("Peso", 0.0, -mass * g, "peso")
-        add_arrow("F resultante", 0.0, -mass * g, "resultante")
+        add_arrow("F resultante", 0.0, -mass * g_plot, "resultante")
+        if model == "aire":
+            # Arrastre positivo hacia arriba cuando g_exp < g_referencia.
+            add_arrow(
+                "Arrastre inferido",
+                0.0,
+                mass * (g - g_plot),
+                "arrastre",
+            )
 
     return {
         "motion_type": motion_type,
+        "contact_model": model,
         "frame_index": index,
         "point": point,
         "arrows": arrows,
@@ -434,7 +607,9 @@ __all__ = [
     "G_LOCAL",
     "MOTION_TYPES",
     "available_motion_types",
+    "available_contact_models",
     "get_motion_spec",
+    "normalize_contact_model",
     "compute_force_columns",
     "summarize_forces",
     "force_limitations",
