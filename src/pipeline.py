@@ -36,6 +36,7 @@ from src.kinematics import (
 from src.tracker_comparison import load_tracker_file, compare_trajectories
 from src.tracking import VideoTracker
 from src.visualizer import (
+    plot_force_diagram,
     plot_free_fall_dashboard,
     plot_kinematics_dashboard,
     render_annotated_video,
@@ -222,6 +223,12 @@ def run_pipeline(
         contact_model=contact_model,
         mu=mu,
     )
+    force_diagram_out = os.path.join(output_dir, f"dlf_fuerzas_{basename}.png")
+    plot_force_diagram(
+        force_diagram_vectors,
+        save_path=force_diagram_out,
+        title=f"Diagrama de cuerpo libre - {spec['label']} ({force_diagram_vectors['contact_model']})",
+    )
 
     # 4c. Validación opcional contra Tracker (Línea II)
     tracker_comparison = None
@@ -236,7 +243,16 @@ def run_pipeline(
     # 5. Renderizado y exportación
     _progress("Renderizando dashboard y video anotado...", 0.90)
     dashboard_out = os.path.join(output_dir, f"dashboard_{basename}.png")
-    plot_kinematics_dashboard(df_kin, xc, yc, fit_result=mcu_res, save_path=dashboard_out)
+    plot_kinematics_dashboard(
+        df_kin,
+        xc,
+        yc,
+        fit_result=mcu_res,
+        save_path=dashboard_out,
+        df_forces=df_forces,
+        force_summary=force_summary,
+        force_diagram=force_diagram_vectors,
+    )
 
     video_out = os.path.join(output_dir, f"video_anotado_{basename}.mp4")
     render_annotated_video(
@@ -246,6 +262,9 @@ def run_pipeline(
         scale_px_per_m=scale,
         xc_px=xc * scale,
         yc_px=tracker.height - (yc * scale),
+        df_forces=df_forces,
+        force_label=force_diagram_vectors["contact_model"],
+        force_weight=force_summary.get("f_peso", {}).get("value"),
     )
 
     _progress("Listo.", 1.0)
@@ -284,6 +303,7 @@ def run_pipeline(
         "g_ref_m_s2": float(g_ref_m_s2),
         "force_metrics": force_summary,
         "force_limitations": list(force_notes),
+        "force_diagram_path": force_diagram_out,
         "force_diagram_vectors": force_diagram_vectors,
         "df_forces": df_forces,
         "dashboard_path": dashboard_out,
@@ -373,6 +393,7 @@ def run_free_fall_pipeline(
         sigma_mass_kg=sigma_mass_kg,
         g_m_s2=g_ref_m_s2,
         contact_model=contact_model,
+        g_exp_m_s2=fit_res["g"],
     )
     force_summary = summarize_forces(
         df_forces,
@@ -398,6 +419,15 @@ def run_free_fall_pipeline(
         g_m_s2=g_ref_m_s2,
         contact_model=contact_model,
     )
+    force_diagram_out = os.path.join(output_dir, f"dlf_fuerzas_{basename}.png")
+    plot_force_diagram(
+        force_diagram_vectors,
+        save_path=force_diagram_out,
+        title=(
+            "Diagrama de cuerpo libre - Caída libre "
+            f"({force_diagram_vectors['contact_model']})"
+        ),
+    )
 
     sigma_g = float(fit_res["sigma_g"])
     z_score_g = float(fit_res["discrepancy_g"] / sigma_g) if sigma_g > 0 else 0.0
@@ -405,7 +435,14 @@ def run_free_fall_pipeline(
     # 5. Renderizado y exportación
     _progress("Renderizando dashboard y video anotado...", 0.90)
     dashboard_out = os.path.join(output_dir, f"dashboard_{basename}.png")
-    plot_free_fall_dashboard(df_kin, fit_result=fit_res, save_path=dashboard_out)
+    plot_free_fall_dashboard(
+        df_kin,
+        fit_result=fit_res,
+        save_path=dashboard_out,
+        df_forces=df_forces,
+        force_summary=force_summary,
+        force_diagram=force_diagram_vectors,
+    )
 
     video_out = os.path.join(output_dir, f"video_anotado_{basename}.mp4")
     render_annotated_video_cartesian(
@@ -413,6 +450,7 @@ def run_free_fall_pipeline(
         video_output_path=video_out,
         df_kinematics=df_kin,
         scale_px_per_m=scale,
+        df_forces=df_forces,
     )
 
     _progress("Listo.", 1.0)
@@ -446,6 +484,7 @@ def run_free_fall_pipeline(
         "g_ref_m_s2": float(g_ref_m_s2),
         "force_metrics": force_summary,
         "force_limitations": list(force_notes),
+        "force_diagram_path": force_diagram_out,
         "force_diagram_vectors": force_diagram_vectors,
         "df_forces": df_forces,
         "dashboard_path": dashboard_out,

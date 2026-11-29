@@ -3,7 +3,8 @@ Módulo de Visualización Gráfica y Renderizado de Video con Overlay Cinemátic
 Soporta tanto movimientos 1D/2D simples (pelota cayendo / caída libre) como movimiento circular.
 """
 
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, Tuple
+from math import sqrt
 import os
 import cv2
 import numpy as np
@@ -45,19 +46,172 @@ def ensure_h264_web_video(video_path: str) -> str:
     return video_path
 
 
+# Colores por tipo de fuerza para el esquema de cuerpo libre.
+_FORCE_COLORS = {
+    "resultante": "#8e44ad",
+    "peso": "#000000",
+    "normal": "#2471a3",
+    "friccion": "#e67e22",
+    "tension": "#1e8449",
+    "restriccion": "#c0392b",
+    "arrastre": "#17a589",
+}
+
+
+def _force_columns(df_forces: pd.DataFrame) -> Tuple[str, str, str, str, str]:
+    """Devuelve (unidad, columnas F_n, F_t, F_restr_n, F_restr_t)."""
+    if "f_n_N" in df_forces.columns:
+        return (
+            "N",
+            "f_n_N",
+            "f_t_N",
+            "f_restriccion_n_N",
+            "f_restriccion_t_N",
+        )
+    return (
+        "N/kg",
+        "f_especifica_n_N_por_kg",
+        "f_especifica_t_N_por_kg",
+        "f_restriccion_n_N_por_kg",
+        "f_restriccion_t_N_por_kg",
+    )
+
+
+def _summary_lines(
+    force_summary: Optional[Dict[str, Dict[str, Any]]],
+) -> str:
+    """Texto compacto con valor ± incerteza de las fuerzas calculadas."""
+    if not force_summary:
+        return ""
+    labels = (
+        ("f_neta", "F resultante"),
+        ("f_restriccion", "F restricción req."),
+        ("f_peso", "Peso"),
+        ("f_tension", "Tensión req."),
+        ("f_normal_contacto", "Normal (contacto)"),
+        ("f_friccion_requerida", "Fricción req."),
+        ("f_friccion_max", "Fricción máx. μN"),
+        ("margen_friccion", "Margen μN - Fric."),
+        ("f_arrastre", "Arrastre inferido"),
+    )
+    lines = []
+    for key, label in labels:
+        metric = force_summary.get(key)
+        if not metric:
+            continue
+        lines.append(
+            f"{label}: {metric['value']:.3g} ± {metric['uncertainty']:.3g} "
+            f"{metric['unit']}"
+        )
+    return "\n".join(lines)
+
+
+def _draw_force_arrows(
+    ax: plt.Axes,
+    diagram: Dict[str, Any],
+) -> None:
+    """Dibuja en ``ax`` las flechas del esquema de cuerpo libre."""
+    arrows = diagram.get("arrows", [])
+    point = diagram.get("point") or (0.0, 0.0)
+    px, py = float(point[0]), float(point[1])
+
+    ax.plot(px, py, "ko", markersize=7, zorder=5)
+
+    for arrow in arrows:
+        fx = float(arrow.get("fx", 0.0))
+        fy = float(arrow.get("fy", 0.0))
+        color = _FORCE_COLORS.get(arrow.get("kind", ""), "#555555")
+        ax.annotate(
+            "",
+            xy=(px + fx, py + fy),
+            xytext=(px, py),
+            arrowprops={
+                "arrowstyle": "-|>",
+                "lw": 2.2,
+                "color": color,
+                "mutation_scale": 16,
+                "shrinkA": 0,
+                "shrinkB": 0,
+            },
+        )
+        magnitude = sqrt(fx ** 2 + fy ** 2)
+        unit = arrow.get("unit", "")
+        ax.text(
+            px + fx * 1.10,
+            py + fy * 1.10,
+            f"{arrow.get('label', '')}\n{magnitude:.3g} {unit}",
+            color=color,
+            fontsize=8,
+            ha="center",
+            va="center",
+        )
+
+    xs = [px] + [px + float(a.get("fx", 0.0)) for a in arrows]
+    ys = [py] + [py + float(a.get("fy", 0.0)) for a in arrows]
+    span = max(max(xs) - min(xs), max(ys) - min(ys), 1.0)
+    margin = 0.45 * span
+    ax.set_xlim(min(xs) - margin, max(xs) + margin)
+    ax.set_ylim(min(ys) - margin, max(ys) + margin)
+    ax.set_aspect("equal", adjustable="box")
+    ax.grid(True, linestyle="--", alpha=0.5)
+    ax.set_xlabel("Fx [fuerza por unidad de masa o N]")
+    ax.set_ylabel("Fy [fuerza por unidad de masa o N]")
+
+
+def plot_force_diagram(
+    diagram: Dict[str, Any],
+    save_path: Optional[str] = None,
+    title: Optional[str] = None,
+) -> plt.Figure:
+    """Genera el diagrama de cuerpo libre en PNG a partir de los vectores."""
+    fig, ax = plt.subplots(figsize=(7, 7))
+    _draw_force_arrows(ax, diagram)
+
+    if title is None:
+        motion = diagram.get("motion_type", "movimiento")
+        model = diagram.get("contact_model", "generico")
+        title = f"Diagrama de cuerpo libre - {motion} ({model})"
+    ax.set_title(title, fontweight="bold", fontsize=12)
+
+    note = (
+        "Fuerzas inferidas del modelo de contacto; "
+        "la resultante proviene de la aceleración medida."
+    )
+    fig.text(0.5, 0.01, note, ha="center", fontsize=8, color="#555555")
+    fig.tight_layout(rect=(0, 0.03, 1, 1))
+
+    if save_path:
+        directory = os.path.dirname(save_path)
+        if directory:
+            os.makedirs(directory, exist_ok=True)
+        fig.savefig(save_path, dpi=300, bbox_inches="tight")
+
+    return fig
+
+
 def plot_free_fall_dashboard(
     df: pd.DataFrame,
     fit_result: Optional[Dict[str, Any]] = None,
     save_path: Optional[str] = None,
+    df_forces: Optional[pd.DataFrame] = None,
+    force_summary: Optional[Dict[str, Dict[str, Any]]] = None,
+    force_diagram: Optional[Dict[str, Any]] = None,
 ) -> plt.Figure:
     """
-    Genera un panel de 4 gráficos para familiarización con cinemática 1D/2D (Pelota cayendo):
+    Genera el panel de gráficos de cinemática 1D/2D (Pelota cayendo):
     1. Altura y(t) vs tiempo con curva de ajuste cuadrático (g +- sigma_g).
     2. Velocidad vertical vy(t): cruda vs. filtrada vs. recta del ajuste.
-    3. Aceleración vertical ay(t): cruda vs. filtrada vs. valor teórico -g (demostración de ruido).
-    4. Trayectoria en el plano (x, y) confirmando movimiento vertical puro (x ~ cte).
+    3. Aceleración vertical ay(t): cruda vs. filtrada vs. valor teórico -g.
+    4. Trayectoria en el plano (x, y) confirmando movimiento vertical puro.
+    Si se pasan datos de fuerzas se agregan dos paneles: fuerza vertical y
+    diagrama de cuerpo libre con el resumen de fuerzas.
     """
-    fig, axes = plt.subplots(2, 2, figsize=(14, 11))
+    has_forces = df_forces is not None and any(
+        col in df_forces.columns
+        for col in ("f_neta_y_N", "f_neta_y_N_por_kg")
+    )
+    n_cols = 3 if has_forces else 2
+    fig, axes = plt.subplots(2, n_cols, figsize=(18 if has_forces else 14, 11))
     plt.subplots_adjust(hspace=0.3, wspace=0.25)
 
     t = df["t"].values
@@ -134,6 +288,73 @@ def plot_free_fall_dashboard(
     ax4.grid(True, linestyle="--", alpha=0.6)
     ax4.legend(loc="upper right", fontsize=9)
 
+    if has_forces:
+        t_f = (
+            df_forces["t"].values
+            if "t" in df_forces.columns
+            else t[: len(df_forces)]
+        )
+        unit = "N" if "f_neta_y_N" in df_forces.columns else "N/kg"
+        neta_col = "f_neta_y_N" if unit == "N" else "f_neta_y_N_por_kg"
+        peso_col = "f_peso_y_N" if unit == "N" else "f_peso_y_N_por_kg"
+        arrastre_col = (
+            "f_arrastre_y_N" if unit == "N" else "f_arrastre_y_N_por_kg"
+        )
+
+        ax5 = axes[0, 2]
+        ax5.plot(
+            t_f,
+            df_forces[neta_col],
+            "m-",
+            linewidth=1.8,
+            label="Resultante medida",
+        )
+        ax5.axhline(
+            float(df_forces[peso_col].iloc[0]),
+            color="k",
+            linestyle="--",
+            linewidth=1.5,
+            label="Peso (g de referencia)",
+        )
+        if arrastre_col in df_forces.columns:
+            ax5.plot(
+                t_f,
+                df_forces[arrastre_col],
+                "c--",
+                linewidth=1.5,
+                label="Arrastre inferido",
+            )
+        ax5.axhline(0, color="gray", linestyle=":", alpha=0.7)
+        ax5.set_xlabel("Tiempo t [s]")
+        ax5.set_ylabel(f"Fuerza vertical [{unit}]")
+        ax5.set_title("5. Fuerza vertical: peso vs. resultante", fontweight="bold")
+        ax5.grid(True, linestyle="--", alpha=0.6)
+        ax5.legend(loc="lower right", fontsize=8)
+
+        ax6 = axes[1, 2]
+        if force_diagram:
+            _draw_force_arrows(ax6, force_diagram)
+        ax6.set_title(
+            "6. Diagrama de cuerpo libre", fontweight="bold"
+        )
+        summary = _summary_lines(force_summary)
+        if summary:
+            ax6.text(
+                0.5,
+                -0.22,
+                summary,
+                transform=ax6.transAxes,
+                ha="center",
+                va="top",
+                fontsize=8,
+                bbox={
+                    "boxstyle": "round",
+                    "facecolor": "white",
+                    "edgecolor": "#888888",
+                    "alpha": 0.9,
+                },
+            )
+
     plt.suptitle("Familiarización de Cinemática: Análisis de Caída Libre (1D/2D)", fontsize=16, fontweight="bold")
 
     if save_path:
@@ -150,13 +371,16 @@ def render_annotated_video_cartesian(
     scale_px_per_m: float,
     vector_scale_v: float = 25.0,
     vector_scale_a: float = 6.0,
+    df_forces: Optional[pd.DataFrame] = None,
+    vector_scale_f: float = 3.0,
 ) -> str:
     """
     Renderiza un video MP4 anotado para caída libre / movimiento 1D-2D:
     - Trazo de la trayectoria histórica (cyan).
     - Vector velocidad v(t) (verde).
     - Vector aceleración a(t) (rojo).
-    - HUD con tiempo t, posición y, vy y ay.
+    - Si se pasan fuerzas: peso (gris) y arrastre inferido (turquesa).
+    - HUD con tiempo t, posición y, vy, ay y fuerzas.
     """
     cap = cv2.VideoCapture(video_input_path)
     if not cap.isOpened():
@@ -171,6 +395,11 @@ def render_annotated_video_cartesian(
     out = cv2.VideoWriter(video_output_path, fourcc, fps, (width, height))
 
     records_by_frame = {int(row["frame"]): row for _, row in df_kinematics.iterrows()}
+    forces_by_frame = (
+        {int(row["frame"]): row for _, row in df_forces.iterrows()}
+        if df_forces is not None and "frame" in df_forces.columns
+        else {}
+    )
     trail = []
     frame_idx = 0
 
@@ -209,12 +438,38 @@ def render_annotated_video_cartesian(
             tip_a = (int(round(px + ax_px)), int(round(py + ay_px)))
             cv2.arrowedLine(frame, (px, py), tip_a, (0, 0, 255), 3, tipLength=0.25)
 
+            # Vectores de fuerza: peso y arrastre inferido
+            hud_3 = ""
+            if frame_idx in forces_by_frame and vector_scale_f > 0:
+                frow = forces_by_frame[frame_idx]
+                unit = "N" if "f_peso_y_N" in df_forces.columns else "N/kg"
+                peso_col = "f_peso_y_N" if unit == "N" else "f_peso_y_N_por_kg"
+                arrastre_col = (
+                    "f_arrastre_y_N" if unit == "N" else "f_arrastre_y_N_por_kg"
+                )
+                k = scale_px_per_m * (vector_scale_f / 100.0)
+
+                peso_y = float(frow.get(peso_col, 0.0))
+                tip_w = (px, int(round(py - peso_y * k)))
+                cv2.arrowedLine(frame, (px, py), tip_w, (210, 210, 210), 2, tipLength=0.22)
+
+                arrastre_y = float(frow.get(arrastre_col, 0.0)) if arrastre_col in df_forces.columns else 0.0
+                tip_d = (px, int(round(py - arrastre_y * k)))
+                cv2.arrowedLine(frame, (px, py), tip_d, (64, 224, 208), 2, tipLength=0.22)
+
+                hud_3 = f"Peso: {abs(peso_y):.2f} {unit}"
+                if arrastre_col in df_forces.columns:
+                    hud_3 += f" | Arrastre: {arrastre_y:.3f} {unit}"
+
             # Telemetría HUD
             hud_1 = f"t: {row['t']:.2f} s | y: {row['y']:.3f} m | vy: {vy_filt:.2f} m/s"
             hud_2 = f"ay: {ay_filt:.2f} m/s2 | |v|: {row.get('v_mag_filt', 0.0):.2f} m/s"
-            cv2.rectangle(frame, (10, 10), (width - 10, 80), (0, 0, 0), -1)
+            hud_height = 110 if hud_3 else 80
+            cv2.rectangle(frame, (10, 10), (width - 10, hud_height), (0, 0, 0), -1)
             cv2.putText(frame, hud_1, (20, 38), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2)
             cv2.putText(frame, hud_2, (20, 68), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 255, 255), 2)
+            if hud_3:
+                cv2.putText(frame, hud_3, (20, 98), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (150, 255, 230), 2)
 
         out.write(frame)
         frame_idx += 1
@@ -230,9 +485,12 @@ def plot_kinematics_dashboard(
     yc: float,
     fit_result: Optional[Dict[str, Any]] = None,
     save_path: Optional[str] = None,
+    df_forces: Optional[pd.DataFrame] = None,
+    force_summary: Optional[Dict[str, Dict[str, Any]]] = None,
+    force_diagram: Optional[Dict[str, Any]] = None,
 ) -> plt.Figure:
     """
-    Genera un panel de 8 gráficos de alta resolución con las magnitudes cinemáticas de movimiento circular:
+    Genera el panel de gráficos de movimiento circular:
     1. Trayectoria (x, y) con círculo y centro ajustados.
     2. Radio R(t) vs tiempo (control de perspectiva).
     3. Posición angular theta(t) vs tiempo con ajuste por cuadrados mínimos.
@@ -241,8 +499,12 @@ def plot_kinematics_dashboard(
     6. Discrepancia residual de la aceleración centrípeta.
     7. Posición horizontal x(t) vs tiempo (cruda vs filtrada).
     8. Posición vertical y(t) vs tiempo (cruda vs filtrada).
+    Si se pasan datos de fuerzas se agregan dos paneles: componentes F_n/F_t
+    y diagrama de cuerpo libre con el resumen de fuerzas.
     """
-    fig, axes = plt.subplots(4, 2, figsize=(15, 20))
+    has_forces = df_forces is not None and "f_especifica_n_N_por_kg" in df_forces.columns
+    n_rows = 5 if has_forces else 4
+    fig, axes = plt.subplots(n_rows, 2, figsize=(15, 23 if has_forces else 20))
     plt.subplots_adjust(hspace=0.32, wspace=0.25)
 
     t = df["t"].values
@@ -368,7 +630,50 @@ def plot_kinematics_dashboard(
     ax8.grid(True, linestyle="--", alpha=0.6)
     ax8.legend(loc="upper right", fontsize=9)
 
-    plt.suptitle("Línea III (Grupo 6) - Análisis Cinemático de Movimiento Circular", fontsize=16, fontweight="bold")
+    if has_forces:
+        unit, fn_col, ft_col, _, _ = _force_columns(df_forces)
+        t_f = (
+            df_forces["t"].values
+            if "t" in df_forces.columns
+            else t[: len(df_forces)]
+        )
+
+        ax9 = axes[4, 0]
+        ax9.plot(t_f, df_forces[fn_col], "b-", linewidth=1.8, label="F normal (centrípeta)")
+        ax9.plot(t_f, df_forces[ft_col], "g-", linewidth=1.8, label="F tangencial")
+        ax9.axhline(0, color="k", linestyle=":", alpha=0.7)
+        ax9.set_xlabel("Tiempo t [s]")
+        ax9.set_ylabel(f"Fuerza [{unit}]")
+        ax9.set_title(
+            "9. Componentes de la fuerza resultante (intrínsecas)",
+            fontweight="bold",
+        )
+        ax9.grid(True, linestyle="--", alpha=0.6)
+        ax9.legend(loc="upper right", fontsize=8)
+
+        ax10 = axes[4, 1]
+        if force_diagram:
+            _draw_force_arrows(ax10, force_diagram)
+        ax10.set_title("10. Diagrama de cuerpo libre", fontweight="bold")
+        summary = _summary_lines(force_summary)
+        if summary:
+            ax10.text(
+                0.5,
+                -0.22,
+                summary,
+                transform=ax10.transAxes,
+                ha="center",
+                va="top",
+                fontsize=7.5,
+                bbox={
+                    "boxstyle": "round",
+                    "facecolor": "white",
+                    "edgecolor": "#888888",
+                    "alpha": 0.9,
+                },
+            )
+
+    plt.suptitle("Línea III (Grupo 6) - Análisis Cinemático y Dinámico de Movimiento Circular", fontsize=16, fontweight="bold")
 
     if save_path:
         os.makedirs(os.path.dirname(save_path), exist_ok=True)
@@ -386,13 +691,19 @@ def render_annotated_video(
     yc_px: float,
     vector_scale_v: float = 30.0,
     vector_scale_a: float = 8.0,
+    df_forces: Optional[pd.DataFrame] = None,
+    vector_scale_f: float = 3.0,
+    force_label: Optional[str] = None,
+    force_weight: Optional[float] = None,
 ) -> str:
     """
-    Renderiza un video MP4 anotado con los vectores cinemáticos en tiempo real para movimiento circular:
+    Renderiza un video MP4 anotado con vectores cinemáticos y, si se pasan
+    datos de fuerzas, el esquema dinámico por cuadro:
     - Vector velocidad tangencial (verde).
     - Vector aceleración centrípeta (rojo).
-    - Trazo de la trayectoria histórica (estela cyan).
-    - Centro de giro marcado (cruz roja).
+    - Resultante (violeta), restricción/fuerza individual inferida (naranja)
+      y peso (negro).
+    - Trazo de la trayectoria histórica (estela cyan) y centro de giro.
     - Panel de telemetría en la parte superior.
     """
     cap = cv2.VideoCapture(video_input_path)
@@ -408,6 +719,11 @@ def render_annotated_video(
     out = cv2.VideoWriter(video_output_path, fourcc, fps, (width, height))
 
     records_by_frame = {int(row["frame"]): row for _, row in df_kinematics.iterrows()}
+    forces_by_frame = (
+        {int(row["frame"]): row for _, row in df_forces.iterrows()}
+        if df_forces is not None and "frame" in df_forces.columns
+        else {}
+    )
     trail = []
     frame_idx = 0
 
@@ -451,13 +767,53 @@ def render_annotated_video(
             tip_a = (int(round(px + ax_px)), int(round(py + ay_px)))
             cv2.arrowedLine(frame, (px, py), tip_a, (0, 0, 255), 3, tipLength=0.2)
 
+            # Vectores de fuerza (resultante, inferida y peso)
+            hud_text_3 = ""
+            if frame_idx in forces_by_frame and vector_scale_f > 0:
+                frow = forces_by_frame[frame_idx]
+                unit = "N" if "f_neta_x_N" in df_forces.columns else "N/kg"
+                fx_col = "f_neta_x_N" if unit == "N" else "f_especifica_x_N_por_kg"
+                fy_col = "f_neta_y_N" if unit == "N" else "f_especifica_y_N_por_kg"
+                rn_col = "f_restriccion_n_N" if unit == "N" else "f_restriccion_n_N_por_kg"
+                rt_col = "f_restriccion_t_N" if unit == "N" else "f_restriccion_t_N_por_kg"
+
+                fx = float(frow.get(fx_col, 0.0))
+                fy = float(frow.get(fy_col, 0.0))
+                k = scale_px_per_m * (vector_scale_f / 100.0)
+
+                tip_f = (int(round(px + fx * k)), int(round(py - fy * k)))
+                cv2.arrowedLine(frame, (px, py), tip_f, (142, 68, 173), 2, tipLength=0.22)
+
+                rn = float(frow.get(rn_col, 0.0))
+                rt = float(frow.get(rt_col, 0.0))
+                un_x = float(frow.get("un_x", 0.0))
+                un_y = float(frow.get("un_y", 0.0))
+                ut_x = float(frow.get("ut_x", 0.0))
+                ut_y = float(frow.get("ut_y", 0.0))
+                rx = rn * un_x + rt * ut_x
+                ry = rn * un_y + rt * ut_y
+                tip_r = (int(round(px + rx * k)), int(round(py - ry * k)))
+                cv2.arrowedLine(frame, (px, py), tip_r, (30, 144, 255), 2, tipLength=0.22)
+
+                if force_weight and force_weight > 0:
+                    tip_w = (px, int(round(py + force_weight * k)))
+                    cv2.arrowedLine(frame, (px, py), tip_w, (210, 210, 210), 2, tipLength=0.22)
+
+                magnitude = sqrt(fx ** 2 + fy ** 2)
+                hud_text_3 = f"F_res: {magnitude:.2f} {unit}"
+                if force_label:
+                    hud_text_3 += f" | modelo: {force_label}"
+
             # Telemetría HUD en pantalla
             hud_text_1 = f"t: {row['t']:.2f} s | theta: {row.get('theta', 0.0):.2f} rad | omega: {row.get('omega_filt', 0.0):.2f} rad/s"
             hud_text_2 = f"v_t: {row.get('v_tangencial', 0.0):.2f} m/s | a_n: {an_val:.2f} m/s2 | R: {row.get('r', 0.0):.3f} m"
-            
-            cv2.rectangle(frame, (10, 10), (width - 10, 80), (0, 0, 0), -1)
+
+            hud_height = 110 if hud_text_3 else 80
+            cv2.rectangle(frame, (10, 10), (width - 10, hud_height), (0, 0, 0), -1)
             cv2.putText(frame, hud_text_1, (20, 38), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2)
             cv2.putText(frame, hud_text_2, (20, 68), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 255, 255), 2)
+            if hud_text_3:
+                cv2.putText(frame, hud_text_3, (20, 98), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (200, 200, 255), 2)
 
         out.write(frame)
         frame_idx += 1

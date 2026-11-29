@@ -159,6 +159,7 @@ def compute_force_columns(
     sigma_mass_kg: Optional[float] = None,
     g_m_s2: float = G_LOCAL,
     contact_model: Optional[str] = None,
+    g_exp_m_s2: Optional[float] = None,
 ) -> pd.DataFrame:
     """Agrega columnas de fuerza por cuadro al DataFrame cinemático.
 
@@ -173,6 +174,7 @@ def compute_force_columns(
         raise ValueError("g_m_s2 debe ser mayor que cero.")
     mass = _mass_factor(mass_kg)
     _sigma(sigma_mass_kg, "sigma_mass_kg")
+    g_exp = g if g_exp_m_s2 is None else _finite_float(g_exp_m_s2, "g_exp_m_s2")
 
     out = df_kinematics.copy()
 
@@ -229,6 +231,7 @@ def compute_force_columns(
         out["f_peso_y_N_por_kg"] = -g
         out["f_neta_y_N_por_kg"] = -g
         out["f_restriccion_y_N_por_kg"] = 0.0
+        out["f_arrastre_y_N_por_kg"] = g - g_exp  # positivo = hacia arriba
         if "ay_filt" in out.columns:
             out["f_medida_y_N_por_kg"] = out["ay_filt"].to_numpy(dtype=float)
 
@@ -240,6 +243,7 @@ def compute_force_columns(
             out["f_peso_y_N"] = -mass * g
             out["f_neta_y_N"] = -mass * g
             out["f_restriccion_y_N"] = 0.0
+            out["f_arrastre_y_N"] = mass * (g - g_exp)
             if "f_medida_y_N_por_kg" in out.columns:
                 out["f_medida_y_N"] = out["f_medida_y_N_por_kg"].to_numpy(dtype=float) * mass
 
