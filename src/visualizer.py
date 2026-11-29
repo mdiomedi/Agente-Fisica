@@ -10,6 +10,8 @@ import cv2
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
+from matplotlib.axes import Axes
+from matplotlib.figure import Figure
 
 
 def ensure_h264_web_video(video_path: str) -> str:
@@ -107,7 +109,7 @@ def _summary_lines(
 
 
 def _draw_force_arrows(
-    ax: plt.Axes,
+    ax: Axes,
     diagram: Dict[str, Any],
 ) -> None:
     """Dibuja en ``ax`` las flechas del esquema de cuerpo libre."""
@@ -162,7 +164,7 @@ def plot_force_diagram(
     diagram: Dict[str, Any],
     save_path: Optional[str] = None,
     title: Optional[str] = None,
-) -> plt.Figure:
+) -> Figure:
     """Genera el diagrama de cuerpo libre en PNG a partir de los vectores."""
     fig, ax = plt.subplots(figsize=(7, 7))
     _draw_force_arrows(ax, diagram)
@@ -197,7 +199,7 @@ def plot_free_fall_dashboard(
     df_forces: Optional[pd.DataFrame] = None,
     force_summary: Optional[Dict[str, Dict[str, Any]]] = None,
     force_diagram: Optional[Dict[str, Any]] = None,
-) -> plt.Figure:
+) -> Figure:
     """
     Genera el panel de gráficos de cinemática 1D/2D (Pelota cayendo):
     1. Altura y(t) vs tiempo con curva de ajuste cuadrático (g +- sigma_g).
@@ -490,7 +492,7 @@ def plot_kinematics_dashboard(
     df_forces: Optional[pd.DataFrame] = None,
     force_summary: Optional[Dict[str, Dict[str, Any]]] = None,
     force_diagram: Optional[Dict[str, Any]] = None,
-) -> plt.Figure:
+) -> Figure:
     """
     Genera el panel de gráficos de movimiento circular:
     1. Trayectoria (x, y) con círculo y centro ajustados.
