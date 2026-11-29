@@ -62,6 +62,35 @@ class ReportContractTests(unittest.TestCase):
         self.assertIn("0.0001", text)
         self.assertIn("rad/s", text)
 
+    def test_infers_free_fall_experiment_type(self):
+        result = dict(self.result)
+        result["motion_type"] = "caida_libre"
+        result.update(
+            y_0=1.600,
+            sigma_y_0=0.001,
+            v_0=0.002,
+            sigma_v_0=0.004,
+            g=9.813,
+            sigma_g=0.015,
+            rmse_residuals=0.0007,
+        )
+        context = build_report_context(result)
+        self.assertEqual(context.experiment_type, "caida_libre")
+
+    def test_force_metrics_and_limitations_are_in_contract(self):
+        result = dict(self.result)
+        result["force_metrics"] = {
+            "f_neta": {"value": 1.5, "uncertainty": 0.1, "unit": "N"},
+            "f_tension": {"value": 1.5, "uncertainty": 0.1, "unit": "N"},
+        }
+        result["force_limitations"] = ("Tensión inferida del modelo de contacto.",)
+        result["force_diagram_path"] = "data/output/dcl.png"
+        context = build_report_context(result)
+        self.assertIn("f_neta", context.metrics)
+        self.assertIn("f_tension", context.metrics)
+        self.assertTrue(any("Tensión inferida" in item for item in context.limitations))
+        self.assertEqual(context.artifacts["force_diagram_path"], "data/output/dcl.png")
+
     def test_free_fall_context(self):
         result = {
             "video_path": "data/videos/caida.mp4",

@@ -1,0 +1,130 @@
+"""Tests de artefactos visuales:PNG del DCL y overlays sin vectores de fuerza."""
+
+import os
+import tempfile
+import unittest
+import warnings
+
+import matplotlib
+
+matplotlib.use("Agg")
+
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+
+from src.visualizer import (  # noqa: E402
+    plot_force_diagram,
+    plot_free_fall_dashboard,
+    plot_kinematics_dashboard,
+    render_annotated_video_cartesian,
+)
+
+
+def circular_frame() -> pd.DataFrame:
+    n = 40
+    t = np.linspace(0, 1, n)
+    return pd.DataFrame(
+        {
+            "t": t,
+            "x": np.cos(t),
+            "x_filt": np.cos(t),
+            "y": np.sin(t),
+            "y_filt": np.sin(t),
+            "r": np.ones(n),
+            "theta": t,
+            "theta_filt": t,
+            "omega_raw": np.ones(n),
+            "omega_filt": np.ones(n),
+            "a_centripeta_derivada": np.ones(n),
+            "a_centripeta_cinematica": np.ones(n),
+            "discrepancia_an": np.zeros(n),
+        }
+    )
+
+
+def free_fall_frame() -> pd.DataFrame:
+    n = 40
+    t = np.linspace(0, 1, n)
+    return pd.DataFrame(
+        {
+            "t": t,
+            "y": 1.0 - t**2,
+            "y_filt": 1.0 - t**2,
+            "vy_raw": -2 * t,
+            "vy_filt": -2 * t,
+            "ay_raw": -2 * np.ones(n),
+            "ay_filt": -2 * np.ones(n),
+            "x": np.zeros(n),
+            "x_filt": np.zeros(n),
+        }
+    )
+
+
+class TestVisualizer(unittest.TestCase):
+    def test_force_diagram_writes_png_without_warnings(self):
+        diagram = {
+            "motion_type": "circular_vertical",
+            "contact_model": "superficie",
+            "arrows": [
+                {
+                    "label": "Peso",
+                    "kind": "peso",
+                    "fx": 0.0,
+                    "fy": -1.0,
+                    "unit": "N/kg",
+                },
+                {
+                    "label": "Resultante",
+                    "kind": "resultante",
+                    "fx": 0.5,
+                    "fy": 0.5,
+                    "unit": "N/kg",
+                },
+            ],
+            "point": (0.0, 0.0),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "dcl.png")
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                for _ in range(25):
+                    plot_force_diagram(diagram, save_path=path)
+            self.assertTrue(os.path.getsize(path) > 0)
+            self.assertEqual(caught, [])
+
+    def test_force_diagram_handles_empty_arrows(self):
+        diagram = {"arrows": [], "point": (0.0, 0.0)}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "empty.png")
+            plot_force_diagram(diagram, save_path=path)
+            self.assertTrue(os.path.exists(path))
+
+    def test_dashboards_write_png(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            circular_path = os.path.join(tmp, "circular.png")
+            free_path = os.path.join(tmp, "free.png")
+            plot_kinematics_dashboard(
+                circular_frame(), 0.0, 0.0, save_path=circular_path
+            )
+            plot_free_fall_dashboard(free_fall_frame(), save_path=free_path)
+            self.assertTrue(os.path.getsize(circular_path) > 0)
+            self.assertTrue(os.path.getsize(free_path) > 0)
+
+    def test_annotated_video_respects_vector_scale_zero(self):
+        # Sin video de entrada verificamos que el parámetro llegue a la firma
+        # sin TypeError: el render falla al abrir el video, no por el argumento.
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(RuntimeError):
+                render_annotated_video_cartesian(
+                    video_input_path=os.path.join(tmp, "missing.mp4"),
+                    video_output_path=os.path.join(tmp, "out.mp4"),
+                    df_kinematics=free_fall_frame(),
+                    scale_px_per_m=650.0,
+                    vector_scale_v=0.0,
+                    vector_scale_a=0.0,
+                    vector_scale_f=0.0,
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()

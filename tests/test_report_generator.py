@@ -132,6 +132,20 @@ class ReportGeneratorTests(unittest.TestCase):
         self.assertIn("No se proporcionó un archivo de Tracker", report)
         self.assertNotIn("30.0 Hz", report)
 
+    def test_deterministic_report_includes_forces(self):
+        result = dict(self.result)
+        result["force_metrics"] = {
+            "f_neta": {"value": 1.5, "uncertainty": 0.1, "unit": "N"},
+            "f_tension": {"value": 1.5, "uncertainty": 0.1, "unit": "N"},
+        }
+        result["force_limitations"] = ("Tensión inferida del modelo de hilo.",)
+        context = build_report_context(result)
+        report = render_deterministic_report(context)
+        self.assertIn("Análisis de fuerzas", report)
+        self.assertIn("Fuerza resultante", report)
+        self.assertIn("Tensión requerida (inferida)", report)
+        self.assertIn("inferida", report.lower())
+
 
 if __name__ == "__main__":
     unittest.main()
