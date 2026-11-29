@@ -5,6 +5,25 @@ from math import isfinite
 from typing import Any, Dict, Optional
 
 
+# Etiquetas de las magnitudes de fuerza que puede aportar el pipeline.
+# Las fuerzas individuales se rotulan como inferidas para no confundirlas
+# con magnitudes medidas directamente.
+FORCE_METRIC_LABELS = {
+    "f_neta": "Fuerza resultante",
+    "f_normal": "Fuerza normal (centrípeta)",
+    "f_tangencial": "Fuerza tangencial",
+    "f_peso": "Peso",
+    "f_restriccion": "Fuerza de restricción requerida",
+    "f_tension": "Tensión requerida (inferida)",
+    "f_normal_contacto": "Normal de contacto (inferida)",
+    "f_friccion_requerida": "Fricción requerida (inferida)",
+    "f_friccion_max": "Fricción máxima μN (inferida)",
+    "margen_friccion": "Margen μN − fricción requerida",
+    "f_arrastre": "Arrastre (inferido)",
+    "g_referencia": "Gravedad de referencia",
+}
+
+
 @dataclass(frozen=True)
 class ReportMetric:
     value: float
@@ -71,11 +90,20 @@ def _metric(
 
 def build_report_context(
     pipeline_result: Dict[str, Any],
-    experiment_type: str = "movimiento_circular",
+    experiment_type: Optional[str] = None,
 ) -> ReportContext:
     """Normaliza el diccionario de run_pipeline para reportes y chat."""
     if not isinstance(pipeline_result, dict):
         raise TypeError("pipeline_result debe ser un diccionario.")
+
+    if experiment_type is None:
+        # El pipeline ya informa el tipo de movimiento; usarlo evita que el
+        # informe de caída libre se rotule como movimiento circular.
+        experiment_type = (
+            "caida_libre"
+            if pipeline_result.get("motion_type") == "caida_libre"
+            else "movimiento_circular"
+        )
 
     required = (
         "video_path",
@@ -219,6 +247,17 @@ def build_report_context(
             f"{experiment_type!r}"
         )
 
+    force_metrics = pipeline_result.get("force_metrics")
+    if isinstance(force_metrics, dict):
+        for name, force_metric in force_metrics.items():
+            if not isinstance(force_metric, dict) or "value" not in force_metric:
+                continue
+            metrics[name] = _metric(
+                force_metric["value"],
+                str(force_metric.get("unit", "")),
+                force_metric.get("uncertainty"),
+            )
+
     validation: Dict[str, Dict[str, float]] = {}
     tracker_comparison = pipeline_result.get("tracker_comparison")
     if isinstance(tracker_comparison, dict):
@@ -261,8 +300,12 @@ def build_report_context(
             "No se proporcionó un archivo de Tracker para validación externa."
         )
 
+    force_notes = pipeline_result.get("force_limitations")
+    if isinstance(force_notes, (list, tuple)):
+        limitations.extend(str(note) for note in force_notes if note)
+
     artifacts = {}
-    for key in ("dashboard_path", "annotated_video_path"):
+    for key in ("dashboard_path", "annotated_video_path", "force_diagram_path"):
         value = pipeline_result.get(key)
         if value:
             artifacts[key] = str(value)

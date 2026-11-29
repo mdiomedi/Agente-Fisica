@@ -6,7 +6,7 @@ from typing import Any, Dict, Optional
 from urllib import request
 from urllib.error import HTTPError, URLError
 
-from src.report_contract import ReportContext
+from src.report_contract import FORCE_METRIC_LABELS, ReportContext, format_metric
 
 
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
@@ -63,6 +63,13 @@ def build_report_prompt(context: ReportContext) -> tuple[str, str]:
         f"- Tipo de experimento: {context.experiment_type.replace('_', ' ')}.\n"
         "- Perspectiva: no determinada o se registró una advertencia según las limitaciones.\n"
         f"- Comparación externa disponible: {'sí' if context.validation else 'no'}.\n"
+        "- Análisis de fuerzas disponible: "
+        + (
+            "sí"
+            if any(name in FORCE_METRIC_LABELS for name in context.metrics)
+            else "no"
+        )
+        + ".\n"
         "- Limitaciones registradas:\n"
         + "\n".join(f"  - {item}" for item in context.limitations)
     )
@@ -110,14 +117,54 @@ def render_deterministic_report(context: ReportContext) -> str:
     ]
 
     for name, metric in context.metrics.items():
-        unit = f" {metric.unit}" if metric.unit else ""
-        if metric.uncertainty is not None:
-            value = (
-                f"({metric.value:.6g} ± {metric.uncertainty:.6g}){unit}"
+        if name in FORCE_METRIC_LABELS:
+            continue
+        lines.append(
+            f"| {metric_labels.get(name, name)} | {format_metric(metric)} |"
+        )
+
+    force_names = [
+        name for name in FORCE_METRIC_LABELS if name in context.metrics
+    ]
+    if force_names:
+        lines.extend([
+            "",
+            "## Análisis de fuerzas",
+            "",
+            "La fuerza resultante se obtiene de la aceleración medida; las "
+            "demás magnitudes se infieren del modelo de contacto declarado.",
+            "",
+            "| Magnitud | Resultado |",
+            "| --- | --- |",
+        ])
+        for name in force_names:
+            lines.append(
+                f"| {FORCE_METRIC_LABELS[name]} | "
+                f"{format_metric(context.metrics[name])} |"
             )
-        else:
-            value = f"{metric.value:.6g}{unit}"
-        lines.append(f"| {metric_labels.get(name, name)} | {value} |")
+
+        margin = context.metrics.get("margen_friccion")
+        if margin is not None:
+            verdict = (
+                "alcanza para cubrir la fricción requerida"
+                if margin.value >= 0.0
+                else "no alcanza para cubrir la fricción requerida"
+            )
+            lines.extend([
+                "",
+                f"Con el coeficiente μ supuesto, la fricción disponible "
+                f"{verdict} (margen {format_metric(margin)}).",
+            ])
+
+        arrastre = context.metrics.get("f_arrastre")
+        if arrastre is not None:
+            direction = "hacia arriba" if arrastre.value >= 0.0 else "hacia abajo"
+            lines.extend([
+                "",
+                f"El arrastre inferido es {format_metric(arrastre)} "
+                f"({direction}); se calcula como la diferencia entre la "
+                "gravedad de referencia y la gravedad experimental.",
+            ])
 
     lines.extend(["", "## Comparación con Tracker", ""])
     if context.validation:
@@ -253,6 +300,8 @@ def generate_chat_response(
         "Usá solamente los datos verificables proporcionados. "
         "No calculés métricas nuevas, no mencionés datos JSON internos, "
         "no inventés resultados y no hagás referencias técnicas al prompt. "
+        "Las fuerzas individuales son inferidas del modelo de contacto, no "
+        "medidas directamente: presentálas como tales. "
         "Si falta información, indicá que no está disponible."
     )
 
