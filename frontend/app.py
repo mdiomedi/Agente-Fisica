@@ -1,11 +1,11 @@
 """
 Frontend Streamlit - Línea III (Grupo 6).
 
-Interfaz para ejecutar el pipeline de cinemática circular:
+Interfaz para ejecutar los pipelines de cinemática circular y caída libre:
   - Subir un video filmado y calibrar la escala interactivamente cuadro por cuadro (2 clicks).
-  - Configurar parámetros físicos y de visión (tracking HSV / YOLO).
-  - Procesar video, visualizar métricas cinemáticas, reproducir video anotado (H.264) y descargar artefactos.
-  - Ejecutar demo sintética con validación analítica.
+  - Configurar parámetros físicos, de visión (HSV / YOLO) y de fuerzas (masa opcional, modelo de contacto, μ y g de referencia).
+  - Procesar video, visualizar métricas, diagrama de cuerpo libre y video anotado (H.264), y descargar artefactos.
+  - Ejecutar demos sintéticas circular y de caída libre con validación analítica.
 
 Ejecución:
     streamlit run frontend/app.py
@@ -24,8 +24,14 @@ from streamlit_image_coordinates import streamlit_image_coordinates
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, ROOT)
 
-from src.pipeline import run_pipeline  # noqa: E402
-from src.report_contract import build_report_context  # noqa: E402
+from src.dynamics import (  # noqa: E402
+    G_LOCAL,
+    MOTION_TYPES,
+    available_contact_models,
+    get_motion_spec,
+)
+from src.pipeline import run_free_fall_pipeline, run_pipeline  # noqa: E402
+from src.report_contract import FORCE_METRIC_LABELS, build_report_context  # noqa: E402
 from src.report_generator import (  # noqa: E402
     check_ollama_connection,
     generate_chat_response,
@@ -36,6 +42,8 @@ UPLOAD_DIR = os.path.join(ROOT, "data", "videos", "uploads")
 OUTPUT_DIR = os.path.join(ROOT, "data", "output")
 DEMO_VIDEO = os.path.join(ROOT, "data", "videos", "movimiento_circular_sintetico.mp4")
 DEMO_GROUND_TRUTH = os.path.join(ROOT, "data", "tracker", "sintetico_ground_truth.csv")
+DEMO_FREE_FALL_VIDEO = os.path.join(ROOT, "data", "videos", "pelota_cayendo_sintetica.mp4")
+DEMO_FREE_FALL_GROUND_TRUTH = os.path.join(ROOT, "data", "tracker", "caida_libre_ground_truth.csv")
 
 st.set_page_config(
     page_title="Agente de Cinemática y Visión - Línea III",
@@ -69,42 +77,174 @@ if "demo_results" not in st.session_state:
 # --------------------------------------------------------------------------- #
 # Utilidades de render
 # --------------------------------------------------------------------------- #
+def _format_force_value(metric: Dict[str, Any]) -> str:
+    """Formatea valor ± incerteza con unidad, sin recalcular nada."""
+    value = float(metric.get("value", 0.0))
+    uncertainty = metric.get("uncertainty")
+    unit = str(metric.get("unit", "")).strip()
+    if uncertainty is not None:
+        text = f"({value:.4g} ± {float(uncertainty):.4g})"
+    else:
+        text = f"{value:.4g}"
+    return f"{text} {unit}".strip() if unit else text
+
+
+def render_force_results(res: Dict[str, Any]) -> None:
+    """Muestra resultante, fuerzas inferidas, limitaciones y diagrama."""
+    metrics = res.get("force_metrics")
+    if not isinstance(metrics, dict) or not metrics:
+        return
+
+    motion_type = str(res.get("motion_type", "movimiento"))
+    contact_model = str(res.get("contact_model", "generico"))
+    mass = res.get("mass_kg")
+    unit = "N" if mass is not None else "N/kg"
+    spec = MOTION_TYPES.get(motion_type)
+    motion_label = spec["label"] if spec else motion_type.replace("_", " ")
+    mass_text = f"{float(mass):.4g} kg" if mass is not None else "no provista"
+
+    st.subheader("Análisis de fuerzas")
+    st.caption(
+        f"{motion_label} · modelo de contacto: **{contact_model}** · "
+        f"masa: **{mass_text}** · unidades: **{unit}**"
+    )
+    mu = res.get("mu")
+    if mu is not None:
+        st.caption(f"Coeficiente μ supuesto por el usuario (no medido): **{float(mu):.3g}**.")
+    st.caption(
+        "La resultante proviene de la aceleración medida; el resto de las "
+        "fuerzas son inferidas del modelo de contacto declarado."
+    )
+
+    ordered = [name for name in FORCE_METRIC_LABELS if name in metrics]
+    ordered += [name for name in metrics if name not in ordered]
+
+    primary = (
+        "f_neta",
+        "f_peso",
+        "f_restriccion",
+        "f_tension",
+        "f_normal_contacto",
+        "f_friccion_requerida",
+        "margen_friccion",
+        "f_arrastre",
+    )
+    cards = [name for name in primary if name in metrics][:4]
+    if cards:
+        columns = st.columns(len(cards))
+        for column, name in zip(columns, cards):
+            metric = metrics[name]
+            delta = None
+            if metric.get("uncertainty") is not None:
+                delta = f"± {float(metric['uncertainty']):.3g}"
+            value_text = f"{float(metric['value']):.4g} {metric.get('unit', '')}".strip()
+            column.metric(FORCE_METRIC_LABELS.get(name, name), value_text, delta)
+
+    with st.expander("Todas las magnitudes calculadas", expanded=True):
+        lines = ["| Magnitud | Resultado |", "| --- | --- |"]
+        for name in ordered:
+            lines.append(
+                f"| {FORCE_METRIC_LABELS.get(name, name)} | "
+                f"{_format_force_value(metrics[name])} |"
+            )
+        st.markdown("\n".join(lines))
+
+    notes = res.get("force_limitations")
+    if notes:
+        with st.expander("Limitaciones del modelo de fuerzas"):
+            for note in notes:
+                st.write(f"- {note}")
+
+    diagram_path = res.get("force_diagram_path")
+    if diagram_path and os.path.exists(diagram_path):
+        st.markdown("##### 📐 Diagrama de cuerpo libre")
+        st.image(diagram_path, use_container_width=True)
+        with open(diagram_path, "rb") as diagram_file:
+            st.download_button(
+                label="⬇️ Descargar diagrama de fuerzas (.png)",
+                data=diagram_file.read(),
+                file_name=os.path.basename(diagram_path),
+                mime="image/png",
+                key=f"dl_dlf_{os.path.basename(diagram_path)}",
+            )
+
+
 def render_results(res: Dict[str, Any]) -> None:
-    """Muestra las métricas y los artefactos generados por el pipeline."""
+    """Muestra las métricas, las fuerzas y los artefactos del pipeline."""
     st.success("✓ Procesamiento completado con éxito.")
 
     st.subheader("Resultados cinemáticos principales")
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("ω ajustada", f"{res['omega']:.4f} rad/s", f"± {res['sigma_omega']:.4f}")
-    c2.metric("R² de θ(t)", f"{res['r_squared']:.6f}")
-    c3.metric("Radio medio R", f"{res['r_mean']:.4f} m", f"± {res['sigma_r']:.4f}")
-    c4.metric("Discrepancia Δaₙ", f"{res['disc_an_pct']:.2f} %", f"{res['disc_an']:.3f} m/s²")
+    if res.get("motion_type") == "caida_libre":
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("g experimental", f"{res['g']:.4f} m/s²", f"± {res['sigma_g']:.4f}")
+        c2.metric("R² de y(t)", f"{res['r_squared']:.6f}")
+        c3.metric("y₀ ajustado", f"{res['y_0']:.4f} m", f"± {res['sigma_y_0']:.4f}")
+        c4.metric("v₀ ajustado", f"{res['v_0']:.4f} m/s", f"± {res['sigma_v_0']:.4f}")
 
-    c5, c6, c7, c8 = st.columns(4)
-    c5.metric("aₙ (derivada)", f"{res['a_n_derivada']:.3f} m/s²")
-    c6.metric("aₙ (ω²·R)", f"{res['a_n_cinematica']:.3f} m/s²")
-    c7.metric("Puntos detectados", f"{res['n_detected']}/{res['n_frames']}")
-    c8.metric("Escala espacial", f"{res['scale']:.2f} px/m", f"± {res['sigma_scale']:.2f}")
+        c5, c6, c7, c8 = st.columns(4)
+        c5.metric("Δg vs. referencia", f"{res['discrepancy_g']:.4f} m/s²")
+        c6.metric("z-score vs. g ref.", f"{res['z_score_g']:.2f}")
+        c7.metric("RMSE de residuos", f"{res['rmse_residuals']:.4f} m")
+        c8.metric("Puntos detectados", f"{res['n_detected']}/{res['n_frames']}")
 
-    if res["perspective_valid"]:
-        st.info(f"Perspectiva ortogonal válida (r_min/r_max = {res['ellipticity_ratio']:.3f}).")
+        st.caption(
+            f"Escala espacial: {res['scale']:.2f} ± {res['sigma_scale']:.2f} px/m · "
+            f"altura mínima filtrada: {res['min_height_m']:.2f} m · "
+            f"g de referencia: {res['g_ref_m_s2']:.5f} m/s²"
+        )
+        z_score = abs(float(res["z_score_g"]))
+        if z_score <= 2.0:
+            st.info("|z| ≤ 2: g experimental compatible con la referencia dentro de 2σ.")
+        else:
+            st.warning("|z| > 2: revisar calibración y seguimiento; la diferencia supera 2σ.")
     else:
-        st.warning(f"Perspectiva dudosa (r_min/r_max = {res['ellipticity_ratio']:.3f}). {res['perspective_message']}")
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("ω ajustada", f"{res['omega']:.4f} rad/s", f"± {res['sigma_omega']:.4f}")
+        c2.metric("R² de θ(t)", f"{res['r_squared']:.6f}")
+        c3.metric("Radio medio R", f"{res['r_mean']:.4f} m", f"± {res['sigma_r']:.4f}")
+        c4.metric("Discrepancia Δaₙ", f"{res['disc_an_pct']:.2f} %", f"{res['disc_an']:.3f} m/s²")
+
+        c5, c6, c7, c8 = st.columns(4)
+        c5.metric("aₙ (derivada)", f"{res['a_n_derivada']:.3f} m/s²")
+        c6.metric("aₙ (ω²·R)", f"{res['a_n_cinematica']:.3f} m/s²")
+        c7.metric("Puntos detectados", f"{res['n_detected']}/{res['n_frames']}")
+        c8.metric("Escala espacial", f"{res['scale']:.2f} px/m", f"± {res['sigma_scale']:.2f}")
+
+        if res["perspective_valid"]:
+            st.info(f"Perspectiva ortogonal válida (r_min/r_max = {res['ellipticity_ratio']:.3f}).")
+        else:
+            st.warning(f"Perspectiva dudosa (r_min/r_max = {res['ellipticity_ratio']:.3f}). {res['perspective_message']}")
+
+    render_force_results(res)
 
     comp = res.get("tracker_comparison")
-    if comp:
+    if isinstance(comp, dict) and comp:
         st.subheader("Validación vs. Tracker (Línea II)")
-        r1, r2 = st.columns(2)
-        r1.metric(
-            "RMSE en Radio",
-            f"{comp['radio']['rmse']:.4f} m",
-            f"{comp['radio']['mean_relative_error_pct']:.2f} % error medio",
-        )
-        r2.metric(
-            "RMSE en ω",
-            f"{comp['omega']['rmse']:.4f} rad/s",
-            f"{comp['omega']['mean_relative_error_pct']:.2f} % error medio",
-        )
+        if "radio" in comp and "omega" in comp:
+            r1, r2 = st.columns(2)
+            r1.metric(
+                "RMSE en Radio",
+                f"{float(comp['radio']['rmse']):.4f} m",
+                f"{float(comp['radio']['mean_relative_error_pct']):.2f} % error medio",
+            )
+            r2.metric(
+                "RMSE en ω",
+                f"{float(comp['omega']['rmse']):.4f} rad/s",
+                f"{float(comp['omega']['mean_relative_error_pct']):.2f} % error medio",
+            )
+        else:
+            columns = st.columns(min(len(comp), 4))
+            for column, (variable, data) in zip(columns, comp.items()):
+                if not isinstance(data, dict) or "rmse" not in data:
+                    continue
+                delta = None
+                if "mean_relative_error_pct" in data:
+                    delta = f"{float(data['mean_relative_error_pct']):.2f} % error medio"
+                column.metric(
+                    f"RMSE en {variable}",
+                    f"{float(data['rmse']):.4g}",
+                    delta,
+                )
 
     st.subheader("Artefactos generados")
     left, right = st.columns(2)
@@ -140,98 +280,107 @@ def render_results(res: Dict[str, Any]) -> None:
         else:
             st.warning("El video anotado no está disponible o no se pudo generar.")
 
-        st.subheader("Informe científico local")
-        report_context = build_report_context(res)
+    st.subheader("Informe científico local")
+    report_context = build_report_context(res)
 
-        try:
-            ollama_status = check_ollama_connection(timeout_seconds=3.0)
-            configured_models = ollama_status["models"]
-            st.caption(
-                "Ollama disponible. Modelos detectados: "
-                + (", ".join(configured_models) if configured_models else "ninguno")
-            )
-        except Exception as exc:  # noqa: BLE001
-            st.warning(f"No se pudo consultar Ollama: {exc}")
-
-        report_key = f"report_{os.path.basename(res.get('dashboard_path', 'medicion'))}"
-        if st.button(
-            "Generar borrador de informe",
-            use_container_width=True,
-            key=f"btn_{report_key}",
-        ):
-            with st.spinner("Redactando informe con el modelo local..."):
-                try:
-                    st.session_state[report_key] = generate_report(report_context)
-                except Exception as exc:  # noqa: BLE001
-                    st.error(f"No se pudo generar el informe: {exc}")
-
-        report_text = st.session_state.get(report_key)
-        if report_text:
-            st.markdown(report_text)
-            st.download_button(
-                label="Descargar informe (.md)",
-                data=report_text,
-                file_name="informe_cinematica.md",
-                mime="text/markdown",
-                key=f"dl_{report_key}",
-            )
-
-        st.subheader("Chat sobre esta medición")
-        chat_key = f"chat_{os.path.basename(res.get('dashboard_path', 'medicion'))}"
-        pending_key = f"{chat_key}_pending"
-        if chat_key not in st.session_state:
-            st.session_state[chat_key] = []
-        if pending_key not in st.session_state:
-            st.session_state[pending_key] = None
-
-        for message in st.session_state[chat_key]:
-            with st.chat_message(message["role"]):
-                st.markdown(message["content"])
-
-        pending_question = st.session_state[pending_key]
-        if pending_question:
-            with st.chat_message("assistant"):
-                with st.spinner("Consultando el modelo local..."):
-                    try:
-                        answer = generate_chat_response(
-                            report_context,
-                            pending_question,
-                            history=st.session_state[chat_key],
-                        )
-                        st.session_state[chat_key].append({
-                            "role": "assistant",
-                            "content": answer,
-                        })
-                    except Exception as exc:  # noqa: BLE001
-                        st.session_state[chat_key].append({
-                            "role": "assistant",
-                            "content": f"No se pudo consultar el modelo local: {exc}",
-                        })
-            st.session_state[pending_key] = None
-            st.rerun()
-
-        chat_question = st.chat_input(
-            "Consultá resultados, discrepancias o limitaciones",
-            key=f"input_{chat_key}",
+    try:
+        ollama_status = check_ollama_connection(timeout_seconds=3.0)
+        configured_models = ollama_status["models"]
+        st.caption(
+            "Ollama disponible. Modelos detectados: "
+            + (", ".join(configured_models) if configured_models else "ninguno")
         )
-        if chat_question:
-            st.session_state[chat_key].append({
-                "role": "user",
-                "content": chat_question,
-            })
-            st.session_state[pending_key] = chat_question
-            st.rerun()
+    except Exception as exc:  # noqa: BLE001
+        st.warning(f"No se pudo consultar Ollama: {exc}")
+
+    report_key = f"report_{os.path.basename(res.get('dashboard_path', 'medicion'))}"
+    if st.button(
+        "Generar borrador de informe",
+        use_container_width=True,
+        key=f"btn_{report_key}",
+    ):
+        with st.spinner("Redactando informe con el modelo local..."):
+            try:
+                st.session_state[report_key] = generate_report(report_context)
+            except Exception as exc:  # noqa: BLE001
+                st.error(f"No se pudo generar el informe: {exc}")
+
+    report_text = st.session_state.get(report_key)
+    if report_text:
+        st.markdown(report_text)
+        st.download_button(
+            label="Descargar informe (.md)",
+            data=report_text,
+            file_name="informe_cinematica.md",
+            mime="text/markdown",
+            key=f"dl_{report_key}",
+        )
+
+    st.subheader("Chat sobre esta medición")
+    chat_key = f"chat_{os.path.basename(res.get('dashboard_path', 'medicion'))}"
+    pending_key = f"{chat_key}_pending"
+    if chat_key not in st.session_state:
+        st.session_state[chat_key] = []
+    if pending_key not in st.session_state:
+        st.session_state[pending_key] = None
+
+    for message in st.session_state[chat_key]:
+        with st.chat_message(message["role"]):
+            st.markdown(message["content"])
+
+    pending_question = st.session_state[pending_key]
+    if pending_question:
+        with st.chat_message("assistant"):
+            with st.spinner("Consultando el modelo local..."):
+                try:
+                    answer = generate_chat_response(
+                        report_context,
+                        pending_question,
+                        history=st.session_state[chat_key],
+                    )
+                    st.session_state[chat_key].append({
+                        "role": "assistant",
+                        "content": answer,
+                    })
+                except Exception as exc:  # noqa: BLE001
+                    st.session_state[chat_key].append({
+                        "role": "assistant",
+                        "content": f"No se pudo consultar el modelo local: {exc}",
+                    })
+        st.session_state[pending_key] = None
+        st.rerun()
+
+    chat_question = st.chat_input(
+        "Consultá resultados, discrepancias o limitaciones",
+        key=f"input_{chat_key}",
+    )
+    if chat_question:
+        st.session_state[chat_key].append({
+            "role": "user",
+            "content": chat_question,
+        })
+        st.session_state[pending_key] = chat_question
+        st.rerun()
 
 
 def run_with_progress(**kwargs: Any) -> Dict[str, Any]:
-    """Ejecuta el pipeline mostrando una barra de progreso."""
-    progress = st.progress(0.0, text="Iniciando pipeline cinemático...")
+    """Ejecuta el pipeline correspondiente mostrando una barra de progreso."""
+    progress = st.progress(0.0, text="Iniciando pipeline...")
 
     def cb(msg: str, frac: float) -> None:
         progress.progress(min(max(frac, 0.0), 1.0), text=msg)
 
+    pipeline_fn = run_pipeline
+    if kwargs.get("motion_type") == "caida_libre":
+        pipeline_fn = run_free_fall_pipeline
+        kwargs.pop("motion_type", None)
+        kwargs.pop("mu", None)
+        kwargs.pop("tracker_file", None)
+    else:
+        kwargs.pop("min_height_m", None)
+
     try:
-        res = run_pipeline(progress_cb=cb, **kwargs)
+        res = pipeline_fn(progress_cb=cb, **kwargs)
     finally:
         progress.empty()
     return res
@@ -241,6 +390,18 @@ def run_with_progress(**kwargs: Any) -> Dict[str, Any]:
 # Barra Lateral (Sidebar) - Sincronizada con el Session State
 # --------------------------------------------------------------------------- #
 with st.sidebar:
+    st.header("🧭 Tipo de análisis")
+    motion_type = st.selectbox(
+        "Movimiento a analizar",
+        options=list(MOTION_TYPES),
+        format_func=lambda key: MOTION_TYPES[key]["label"],
+        index=0,
+        key="motion_type_select",
+        help="Define el pipeline a ejecutar y los modelos de contacto disponibles.",
+    )
+    motion_spec = get_motion_spec(motion_type)
+    st.caption(f"Familia: **{motion_spec['family']}** · informe: **{motion_spec['experiment_type']}**")
+
     st.header("⚙️ Parámetros de Calibración")
 
     pixel_dist = st.number_input(
@@ -297,6 +458,87 @@ with st.sidebar:
     elif mode == "yolo":
         st.info("ℹ️ YOLO utiliza `yolov8n.pt`. Para el video filmado con el punto rojo en la rueda de bicicleta, se recomienda utilizar **hsv (red)** para máxima precisión sub-píxel.")
 
+    st.header("⚖️ Análisis de fuerzas")
+    use_mass = st.checkbox(
+        "Proporcionar masa conocida",
+        value=False,
+        key="use_mass_checkbox",
+        help="Si se desactiva, las fuerzas se informan en N/kg; nunca se inventa la masa.",
+    )
+    if use_mass:
+        mass_kg: Optional[float] = st.number_input(
+            "Masa del objeto (kg)",
+            min_value=0.001,
+            value=0.500,
+            step=0.010,
+            format="%.3f",
+            key="mass_kg_input",
+        )
+        sigma_mass_kg: Optional[float] = st.number_input(
+            "Incerteza de la masa (kg)",
+            min_value=0.0,
+            value=0.010,
+            step=0.001,
+            format="%.3f",
+            key="sigma_mass_input",
+        )
+    else:
+        mass_kg = None
+        sigma_mass_kg = None
+        st.caption("Sin masa: los resultados se expresan en **N/kg**.")
+
+    contact_models = available_contact_models(motion_type)
+    contact_model = st.selectbox(
+        "Modelo de contacto",
+        options=contact_models,
+        index=contact_models.index(str(motion_spec["default_contact_model"])),
+        key=f"contact_model_{motion_type}",
+        help="Las fuerzas individuales se inferen de este modelo; no son medidas directas.",
+    )
+
+    mu: Optional[float] = None
+    if motion_spec["family"] == "circular" and contact_model == "superficie":
+        mu = st.number_input(
+            "Coeficiente de fricción μ (supuesto)",
+            min_value=0.0,
+            value=0.50,
+            step=0.05,
+            format="%.2f",
+            key="mu_input",
+            help="Valor supuesto por el usuario, no medido experimentalmente.",
+        )
+
+    g_ref_m_s2 = st.number_input(
+        "g de referencia (m/s²)",
+        min_value=0.0,
+        value=G_LOCAL,
+        step=0.001,
+        format="%.5f",
+        key="g_ref_input",
+    )
+
+    vector_scale_f = st.slider(
+        "Escala de vectores de fuerza en el video",
+        min_value=0.0,
+        max_value=10.0,
+        value=3.0,
+        step=0.5,
+        key="vector_scale_f_slider",
+        help="0 desactiva las flechas de fuerza; el valor controla su longitud.",
+    )
+
+    min_height_m = 0.20
+    if motion_spec["family"] == "free_fall":
+        min_height_m = st.number_input(
+            "Altura mínima del vuelo (m)",
+            min_value=0.0,
+            value=0.20,
+            step=0.05,
+            format="%.2f",
+            key="min_height_input",
+            help="Excluye cuadros en que la pelota ya reposa en el suelo.",
+        )
+
     st.header("📋 Validación con Tracker")
     tracker_file = st.file_uploader("Archivo de Tracker (.txt / .csv)", type=["txt", "csv"], help="Exportación de Línea II para contraste automático de RMSE.")
 
@@ -314,6 +556,14 @@ def base_kwargs(video_path: str, tracker_path: Optional[str]) -> Dict[str, Any]:
         hsv_lower=hsv_lower,
         hsv_upper=hsv_upper,
         tracker_file=tracker_path,
+        motion_type=motion_type,
+        mass_kg=mass_kg,
+        sigma_mass_kg=sigma_mass_kg,
+        contact_model=contact_model,
+        mu=mu,
+        g_ref_m_s2=float(g_ref_m_s2),
+        vector_scale_f=float(vector_scale_f),
+        min_height_m=float(min_height_m),
     )
 
 
@@ -563,15 +813,17 @@ with tab_upload:
 
 with tab_demo:
     st.write(
-        "Corre el pipeline completo sobre un video sintético de movimiento circular "
-        "(R = 0.25 m, ω = 3.50 rad/s) y lo valida analíticamente contra su ground truth."
+        "Corre el pipeline completo sobre videos sintéticos calibrados y los valida "
+        "contra su ground truth. Podés probar movimiento circular (R = 0.25 m, "
+        "ω = 3.50 rad/s) o caída libre (y₀ = 1.60 m, g ≈ 9.81 m/s²)."
     )
-    c_run_demo, c_clear_demo = st.columns([2, 1])
-    with c_run_demo:
-        if st.button("🧪 Ejecutar demo sintética", type="primary", use_container_width=True):
+    c_demo_circ, c_demo_free, c_clear_demo = st.columns([1, 1, 1])
+
+    with c_demo_circ:
+        if st.button("🧪 Demo circular", type="primary", use_container_width=True):
             from scripts.generate_synthetic_video import generate_synthetic_circular_video
 
-            with st.spinner("Generando video sintético calibrado..."):
+            with st.spinner("Generando video circular sintético..."):
                 generate_synthetic_circular_video(
                     output_video_path=DEMO_VIDEO,
                     output_csv_path=DEMO_GROUND_TRUTH,
@@ -582,11 +834,47 @@ with tab_demo:
                     scale_px_per_m=1200.0,
                     noise_std_px=0.8,
                 )
+            demo_kwargs = base_kwargs(DEMO_VIDEO, DEMO_GROUND_TRUTH)
+            demo_kwargs.update(
+                pixel_dist=240.0,
+                real_dist=0.20,
+                color_preset="custom",
+                hsv_lower=(10, 100, 100),
+                hsv_upper=(35, 255, 255),
+                motion_type="circular_horizontal",
+            )
             try:
-                res = run_with_progress(**base_kwargs(DEMO_VIDEO, DEMO_GROUND_TRUTH))
-                st.session_state["demo_results"] = res
+                st.session_state["demo_results"] = run_with_progress(**demo_kwargs)
             except Exception as exc:  # noqa: BLE001
-                st.error(f"Falló la ejecución de la demo: {exc}")
+                st.error(f"Falló la demo circular: {exc}")
+
+    with c_demo_free:
+        if st.button("🧪 Demo caída libre", type="primary", use_container_width=True):
+            from scripts.generate_synthetic_falling_ball import generate_synthetic_falling_ball
+
+            with st.spinner("Generando video de caída libre..."):
+                generate_synthetic_falling_ball(
+                    output_video_path=DEMO_FREE_FALL_VIDEO,
+                    output_csv_path=DEMO_FREE_FALL_GROUND_TRUTH,
+                    fps=30.0,
+                    scale_px_per_m=650.0,
+                    y0_meters=1.60,
+                    simulate_motion_blur=True,
+                )
+            demo_kwargs = base_kwargs(DEMO_FREE_FALL_VIDEO, None)
+            demo_kwargs.update(
+                pixel_dist=325.0,
+                real_dist=0.50,
+                color_preset="custom",
+                hsv_lower=(10, 100, 100),
+                hsv_upper=(35, 255, 255),
+                motion_type="caida_libre",
+                min_height_m=0.20,
+            )
+            try:
+                st.session_state["demo_results"] = run_with_progress(**demo_kwargs)
+            except Exception as exc:  # noqa: BLE001
+                st.error(f"Falló la demo de caída libre: {exc}")
 
     with c_clear_demo:
         if st.session_state.get("demo_results") is not None:

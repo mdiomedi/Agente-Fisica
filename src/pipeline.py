@@ -124,6 +124,7 @@ def run_pipeline(
     contact_model: Optional[str] = None,
     mu: Optional[float] = None,
     g_ref_m_s2: float = G_LOCAL,
+    vector_scale_f: float = 3.0,
     progress_cb: Optional[Callable[[str, float], None]] = None,
 ) -> Dict[str, Any]:
     """
@@ -263,6 +264,7 @@ def run_pipeline(
         xc_px=xc * scale,
         yc_px=tracker.height - (yc * scale),
         df_forces=df_forces,
+        vector_scale_f=vector_scale_f,
         force_label=force_diagram_vectors["contact_model"],
         force_weight=force_summary.get("f_peso", {}).get("value"),
     )
@@ -330,6 +332,7 @@ def run_free_fall_pipeline(
     sigma_mass_kg: Optional[float] = None,
     contact_model: Optional[str] = None,
     g_ref_m_s2: float = G_LOCAL,
+    vector_scale_f: float = 3.0,
     progress_cb: Optional[Callable[[str, float], None]] = None,
 ) -> Dict[str, Any]:
     """
@@ -451,6 +454,7 @@ def run_free_fall_pipeline(
         df_kinematics=df_kin,
         scale_px_per_m=scale,
         df_forces=df_forces,
+        vector_scale_f=vector_scale_f,
     )
 
     _progress("Listo.", 1.0)
