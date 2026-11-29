@@ -130,7 +130,10 @@ def _metric(value: float, uncertainty: float, unit: str) -> Dict[str, Any]:
     }
 
 
-def _row_at(df: pd.DataFrame, frame_index: Optional[int]) -> pd.Series:
+def _row_at(
+    df: pd.DataFrame,
+    frame_index: Optional[int],
+) -> Tuple[pd.Series, int]:
     index = len(df) // 2 if frame_index is None else int(frame_index)
     index = max(0, min(index, len(df) - 1))
     return df.iloc[index], index
