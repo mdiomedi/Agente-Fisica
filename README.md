@@ -127,7 +127,6 @@ El modelo solo redacta o responde a partir del contexto normalizado calculado po
 - `docs/FUNCIONALIDADES_FISICAS.md`: Descripción física y matemática de los pipelines, incluido el análisis de fuerzas y el DCL.
 - `docs/GUIA_FUERZAS_Y_DCL.md`: Guía práctica de controles, modelos de contacto, unidades y métricas de fuerza.
 - `docs/API_PIPELINE.md`: Referencia de parámetros y resultados de ambos pipelines.
-- `docs/ESTADO_RAMA.md`: Resumen de fases, commits y verificación de esta rama.
 - `DOCUMENTACION_10-10.md`: Registro oficial de avances y estado del proyecto con fecha 10-10.
 - `DEUDA_TECNICA.md`: Diagnóstico de limitaciones actuales, brecha hacia agente cognitivo y roadmap de evolución técnica.
 - `PLAN_PROYECTO.md`: Cronograma y fases de entrega del proyecto.
