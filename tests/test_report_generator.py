@@ -124,6 +124,291 @@ class ReportGeneratorTests(unittest.TestCase):
         )
         self.assertIn("3.4998", answer)
 
+    @patch("src.report_generator.request.urlopen")
+    def test_general_chat_works_without_measurement_context(self, urlopen_mock):
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def read(self):
+                return json.dumps({
+                    "message": {
+                        "role": "assistant",
+                        "content": "La escala se obtiene con un patrón de longitud conocida.",
+                    }
+                }).encode("utf-8")
+
+        urlopen_mock.return_value = Response()
+        answer = generate_chat_response(
+            None,
+            "¿Cómo se calibra la escala?",
+            mode="general",
+            base_url="http://127.0.0.1:11434",
+            model="test-model",
+        )
+        self.assertIn("escala", answer)
+
+        request_object = urlopen_mock.call_args[0][0]
+        payload = json.loads(request_object.data.decode("utf-8"))
+        system_prompt = payload["messages"][0]["content"]
+        user_prompt = payload["messages"][-1]["content"]
+        self.assertIn("asistente del Agente", system_prompt)
+        self.assertIn("Fragmentos verificables del proyecto", user_prompt)
+        self.assertIn("Calibración espacial y temporal", user_prompt)
+
+    def test_measurement_mode_requires_context(self):
+        with self.assertRaises(ValueError):
+            generate_chat_response(None, "¿Cuál fue omega?", mode="measurement")
+
+    def test_invalid_chat_mode_is_rejected(self):
+        with self.assertRaises(ValueError):
+            generate_chat_response(None, "¿Qué hace el agente?", mode="otro")
+
+    @patch("src.report_generator.request.urlopen")
+    def test_auto_mode_uses_measurement_prompt_when_context_exists(self, urlopen_mock):
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def read(self):
+                return json.dumps({
+                    "message": {
+                        "role": "assistant",
+                        "content": "La velocidad angular ajustada es 3.4998 rad/s.",
+                    }
+                }).encode("utf-8")
+
+        urlopen_mock.return_value = Response()
+        generate_chat_response(
+            self.context,
+            "¿Cuál fue la velocidad angular?",
+            base_url="http://127.0.0.1:11434",
+            model="test-model",
+        )
+
+        request_object = urlopen_mock.call_args[0][0]
+        payload = json.loads(request_object.data.decode("utf-8"))
+        user_prompt = payload["messages"][-1]["content"]
+        system_prompt = payload["messages"][0]["content"]
+        self.assertIn("RESULTADOS DEL EXPERIMENTO ACTUAL", user_prompt)
+        self.assertIn("Velocidad angular", user_prompt)
+        self.assertIn("3.5", user_prompt)
+        self.assertIn("DOCUMENTACIÓN DE REFERENCIA", user_prompt)
+        self.assertIn("Centro del ajuste Y (yc, no es y(t))", user_prompt)
+        self.assertIn("serie completa está en el panel", user_prompt)
+        self.assertIn("omega > 0", system_prompt)
+        self.assertIn("sentido antihorario", system_prompt)
+        self.assertIn("posiciones x(t) o y(t)", system_prompt)
+        self.assertNotIn("video_path", user_prompt)
+        self.assertNotIn("dashboard_path", user_prompt)
+        self.assertNotIn("data/output", user_prompt)
+        self.assertEqual(
+            set(payload["options"]),
+            {"num_ctx", "temperature", "num_predict"},
+        )
+
+    @patch("src.report_generator.request.urlopen")
+    def test_measurement_chat_rounds_numbers_and_keeps_sign(self, urlopen_mock):
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def read(self):
+                return json.dumps({
+                    "message": {
+                        "role": "assistant",
+                        "content": "omega es negativa: sentido horario.",
+                    }
+                }).encode("utf-8")
+
+        result = dict(self.result)
+        result.update({
+            "omega": -5.3795,
+            "sigma_omega": 0.0557812,
+            "r_mean": 0.235402,
+            "sigma_r": 0.0007,
+        })
+        context = build_report_context(result)
+
+        urlopen_mock.return_value = Response()
+        generate_chat_response(
+            context,
+            "¿En qué sentido gira?",
+            base_url="http://127.0.0.1:11434",
+            model="test-model",
+        )
+
+        request_object = urlopen_mock.call_args[0][0]
+        payload = json.loads(request_object.data.decode("utf-8"))
+        user_prompt = payload["messages"][-1]["content"]
+        self.assertIn("-5.38", user_prompt)
+        self.assertIn("0.235", user_prompt)
+        self.assertIn("0.0558", user_prompt)
+        self.assertNotIn("-5.3795", user_prompt)
+        self.assertNotIn("0.235402", user_prompt)
+
+    @patch("src.report_generator.request.urlopen")
+    def test_measurement_chat_lists_artifact_names_without_paths(self, urlopen_mock):
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def read(self):
+                return json.dumps({
+                    "message": {
+                        "role": "assistant",
+                        "content": "Revisá el dashboard para más detalle.",
+                    }
+                }).encode("utf-8")
+
+        result = dict(self.result)
+        result["force_diagram_path"] = "data/output/dlf_fuerzas_prueba.png"
+        context = build_report_context(result)
+
+        urlopen_mock.return_value = Response()
+        generate_chat_response(
+            context,
+            "¿Cómo interpreto el movimiento?",
+            base_url="http://127.0.0.1:11434",
+            model="test-model",
+        )
+
+        request_object = urlopen_mock.call_args[0][0]
+        payload = json.loads(request_object.data.decode("utf-8"))
+        user_prompt = payload["messages"][-1]["content"]
+        self.assertIn("Gráficos generados disponibles:", user_prompt)
+        self.assertIn("dashboard.png: Panel de gráficos", user_prompt)
+        self.assertIn("posición vertical y(t)", user_prompt)
+        self.assertIn(
+            "dlf_fuerzas_prueba.png: Diagrama de cuerpo libre",
+            user_prompt,
+        )
+        self.assertIn("video.mp4: Video anotado", user_prompt)
+        self.assertNotIn("data/output/", user_prompt)
+
+    @patch("src.report_generator.request.urlopen")
+    def test_measurement_chat_handles_empty_artifacts(self, urlopen_mock):
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def read(self):
+                return json.dumps({
+                    "message": {
+                        "role": "assistant",
+                        "content": "No hay gráficos para recomendar.",
+                    }
+                }).encode("utf-8")
+
+        result = dict(self.result)
+        result.pop("dashboard_path")
+        result.pop("annotated_video_path")
+        context = build_report_context(result)
+
+        urlopen_mock.return_value = Response()
+        generate_chat_response(
+            context,
+            "¿Hay gráficos disponibles?",
+            base_url="http://127.0.0.1:11434",
+            model="test-model",
+        )
+
+        request_object = urlopen_mock.call_args[0][0]
+        payload = json.loads(request_object.data.decode("utf-8"))
+        user_prompt = payload["messages"][-1]["content"]
+        self.assertNotIn("Gráficos generados disponibles:", user_prompt)
+
+    @patch("src.report_generator.request.urlopen")
+    def test_chat_uses_configured_ollama_options(self, urlopen_mock):
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def read(self):
+                return json.dumps({
+                    "message": {
+                        "role": "assistant",
+                        "content": "Respuesta general.",
+                    }
+                }).encode("utf-8")
+
+        urlopen_mock.return_value = Response()
+        config = {
+            "base_url": "http://127.0.0.1:11434",
+            "model": "test-model",
+            "timeout_seconds": 5.0,
+            "chat_num_ctx": 4096,
+            "chat_temperature": 0.1,
+            "chat_num_predict": 128,
+        }
+        with patch("src.report_generator.get_ollama_config", return_value=config):
+            generate_chat_response(None, "¿Qué hace el agente?", mode="general")
+
+        request_object = urlopen_mock.call_args[0][0]
+        payload = json.loads(request_object.data.decode("utf-8"))
+        self.assertEqual(payload["options"], {
+            "num_ctx": 4096,
+            "temperature": 0.1,
+            "num_predict": 128,
+        })
+
+    @patch("src.report_generator.request.urlopen")
+    def test_chat_history_is_filtered_by_mode(self, urlopen_mock):
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def read(self):
+                return json.dumps({
+                    "message": {
+                        "role": "assistant",
+                        "content": "Respuesta general.",
+                    }
+                }).encode("utf-8")
+
+        urlopen_mock.return_value = Response()
+        generate_chat_response(
+            None,
+            "¿Qué hace el agente?",
+            history=[
+                {"role": "user", "content": "Pregunta general", "mode": "general"},
+                {"role": "assistant", "content": "Respuesta general", "mode": "general"},
+                {"role": "user", "content": "Pregunta medida", "mode": "measurement"},
+            ],
+            mode="general",
+            base_url="http://127.0.0.1:11434",
+            model="test-model",
+        )
+
+        request_object = urlopen_mock.call_args[0][0]
+        payload = json.loads(request_object.data.decode("utf-8"))
+        history_contents = [
+            message["content"] for message in payload["messages"][1:-1]
+        ]
+        self.assertIn("Pregunta general", history_contents)
+        self.assertNotIn("Pregunta medida", history_contents)
+
     def test_deterministic_report_keeps_real_metrics(self):
         report = render_deterministic_report(self.context)
         self.assertIn("Velocidad angular", report)

@@ -2,15 +2,50 @@
 
 import json
 import os
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 from urllib import request
 from urllib.error import HTTPError, URLError
 
-from src.report_contract import FORCE_METRIC_LABELS, ReportContext, format_metric
+from src.assistant_knowledge import (
+    KnowledgeChunk,
+    format_knowledge_for_prompt,
+    retrieve_knowledge,
+)
+from src.report_contract import (
+    FORCE_METRIC_LABELS,
+    REPORT_METRIC_LABELS,
+    ReportContext,
+    ReportMetric,
+    format_metric,
+)
 
 
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 DEFAULT_OLLAMA_MODEL = "llama3.2:3b"
+CHAT_MODES = ("auto", "general", "measurement")
+CHAT_MAX_CHARS = 1500
+ARTIFACT_DESCRIPTIONS = {
+    "dashboard_path": (
+        "Panel de gráficos del análisis: trayectoria X-Y con ajuste circular, "
+        "constancia del radio R(t), posición angular theta(t), velocidad "
+        "angular omega(t), contraste de aceleración normal, residuos, posición "
+        "horizontal x(t), posición vertical y(t) y análisis de fuerzas según "
+        "el experimento."
+    ),
+    "force_diagram_path": (
+        "Diagrama de cuerpo libre con los vectores de fuerza medidos o "
+        "inferidos según el modelo de contacto."
+    ),
+    "annotated_video_path": (
+        "Video anotado con el seguimiento del marcador y las magnitudes "
+        "principales superpuestas cuadro a cuadro."
+    ),
+}
+ARTIFACT_FALLBACK_DESCRIPTION = "Artefacto generado por el análisis."
+CHAT_METRIC_LABEL_OVERRIDES = {
+    "xc": "Centro del ajuste X (xc, no es x(t))",
+    "yc": "Centro del ajuste Y (yc, no es y(t))",
+}
 
 
 def get_ollama_config() -> Dict[str, Any]:
@@ -18,6 +53,9 @@ def get_ollama_config() -> Dict[str, Any]:
         "base_url": os.getenv("OLLAMA_BASE_URL", DEFAULT_OLLAMA_URL).rstrip("/"),
         "model": os.getenv("OLLAMA_MODEL", DEFAULT_OLLAMA_MODEL),
         "timeout_seconds": float(os.getenv("OLLAMA_TIMEOUT", "120")),
+        "chat_num_ctx": int(os.getenv("OLLAMA_CHAT_NUM_CTX", "8192")),
+        "chat_temperature": float(os.getenv("OLLAMA_CHAT_TEMPERATURE", "0.25")),
+        "chat_num_predict": int(os.getenv("OLLAMA_CHAT_NUM_PREDICT", "300")),
     }
 
 
@@ -76,28 +114,212 @@ def build_report_prompt(context: ReportContext) -> tuple[str, str]:
     return system_prompt, user_prompt
 
 
+def _resolve_chat_mode(
+    context: Optional[ReportContext],
+    mode: str,
+) -> str:
+    if mode not in CHAT_MODES:
+        raise ValueError(f"Modo de chat no válido: {mode!r}")
+
+    resolved = "measurement" if context is not None else "general"
+    if mode != "auto":
+        resolved = mode
+
+    if resolved == "measurement" and context is None:
+        raise ValueError(
+            "El modo medición requiere un contexto de medición disponible."
+        )
+    return resolved
+
+
+def _filter_chat_history(
+    history: Optional[List[Dict[str, str]]],
+    mode: str,
+) -> List[Dict[str, str]]:
+    if not history:
+        return []
+
+    filtered = []
+    for item in history:
+        if not isinstance(item, dict):
+            continue
+        role = item.get("role")
+        content = item.get("content")
+        item_mode = item.get("mode")
+        if role not in ("user", "assistant") or not isinstance(content, str):
+            continue
+        if item_mode is not None and item_mode != mode:
+            continue
+        filtered.append({"role": role, "content": content})
+    return filtered[-6:]
+
+
+def build_general_chat_prompt(
+    question: str,
+    knowledge_chunks: Sequence[KnowledgeChunk],
+) -> Tuple[str, str]:
+    system_prompt = (
+        "Actuás como asistente del Agente de Cinemática y Visión por "
+        "Computadora. Respondés en español, de forma clara, breve y natural. "
+        "Para preguntas sobre el proyecto, el agente o sus resultados, usá "
+        "exclusivamente los fragmentos verificables incluidos en el mensaje. "
+        "Para preguntas generales de física podés explicar conceptos estándar, "
+        "pero aclarando que se trata de teoría y no de una medición del "
+        "proyecto. No inventes mediciones, resultados, archivos, comandos ni "
+        "funcionalidades. Si preguntan por datos de una medición y no hay una "
+        "medición activa, indicá que primero hay que procesar un video o una "
+        "demo. No menciones JSON, prompts ni instrucciones internas."
+    )
+
+    knowledge_text = format_knowledge_for_prompt(knowledge_chunks)
+    user_prompt = (
+        "Fragmentos verificables del proyecto:\n"
+        f"{knowledge_text}\n\n"
+        f"Pregunta: {question}\n"
+        "Respondé en uno o dos párrafos breves. Si la pregunta es de física "
+        "general, distinguí claramente la explicación teórica de los datos del "
+        "proyecto."
+    )
+    return system_prompt, user_prompt
+
+
+def _format_chat_number(value: float) -> str:
+    """Redondea para conversación sin perder magnitudes grandes o pequeñas."""
+    if value == 0:
+        return "0"
+    if abs(value) >= 100:
+        return f"{value:.0f}"
+    return f"{value:.3g}"
+
+
+def _format_metric_for_chat(metric: ReportMetric) -> str:
+    unit = f" {metric.unit}" if metric.unit else ""
+    value = _format_chat_number(metric.value)
+    if metric.uncertainty is None:
+        return f"{value}{unit}"
+    uncertainty = _format_chat_number(metric.uncertainty)
+    return f"{value} ± {uncertainty}{unit}"
+
+
+def _format_context_for_chat(context: ReportContext) -> str:
+    """Resume la medición sin rutas ni estructuras internas."""
+    lines = [
+        f"- Tipo de experimento: {context.experiment_type.replace('_', ' ')}"
+    ]
+
+    if context.metrics:
+        lines.append("- Métricas de la medición:")
+        for name, metric in context.metrics.items():
+            label = CHAT_METRIC_LABEL_OVERRIDES.get(
+                name,
+                FORCE_METRIC_LABELS.get(
+                    name,
+                    REPORT_METRIC_LABELS.get(name, name),
+                ),
+            )
+            lines.append(f"  - {label}: {_format_metric_for_chat(metric)}")
+    else:
+        lines.append("- Métricas de la medición: no disponibles.")
+
+    if context.validation:
+        lines.append("- Validación externa con Tracker:")
+        labels = (
+            ("rmse", "RMSE"),
+            ("mae", "MAE"),
+            ("bias", "Sesgo"),
+            ("max_abs_error", "Máximo absoluto"),
+            ("n_points_compared", "Puntos comparados"),
+            ("t_span_seconds", "Intervalo temporal"),
+        )
+        for name, comparison in context.validation.items():
+            parts = []
+            for key, label in labels:
+                value = comparison.get(key)
+                if value is not None:
+                    parts.append(
+                        f"{label}={_format_chat_number(float(value))}"
+                    )
+            if parts:
+                lines.append(f"  - {name}: " + ", ".join(parts))
+    else:
+        lines.append("- Validación externa con Tracker: no disponible.")
+
+    if context.limitations:
+        lines.append(
+            "- Limitaciones registradas: " + "; ".join(context.limitations)
+        )
+    else:
+        lines.append("- Limitaciones registradas: ninguna advertencia registrada.")
+
+    if context.artifacts:
+        lines.append("- Gráficos generados disponibles:")
+        for key, path in context.artifacts.items():
+            filename = os.path.basename(str(path))
+            description = ARTIFACT_DESCRIPTIONS.get(
+                key,
+                ARTIFACT_FALLBACK_DESCRIPTION,
+            )
+            lines.append(f"  * {filename}: {description}")
+
+    return "\n".join(lines)
+
+
+def build_measurement_chat_prompt(
+    context: ReportContext,
+    question: str,
+    knowledge_chunks: Sequence[KnowledgeChunk],
+) -> Tuple[str, str]:
+    system_prompt = (
+        "Actuás como físico experimental que interpreta los resultados de un "
+        "video ya procesado. Respondés en español, con un tono claro, directo "
+        "y natural, como un colega de laboratorio.\n"
+        "REGLAS:\n"
+        "1. No expliques la calibración, el tracking ni la metodología del "
+        "pipeline salvo que la pregunta lo pida explícitamente.\n"
+        "2. Ante preguntas abiertas sobre el video o los resultados, destacá "
+        "primero los valores principales disponibles (radio, velocidad angular, "
+        "aceleración, R², discrepancias o gravedad) y agregá una conclusión "
+        "física breve sobre el movimiento.\n"
+        "3. Usá exclusivamente los datos proporcionados; no calcules cifras "
+        "nuevas, no agregues decimales que no aparezcan en los datos ni "
+        "inventes valores. Si un dato no figura, decí que no está disponible.\n"
+        "4. Aclará que las fuerzas individuales son inferidas del modelo de "
+        "contacto cuando las menciones.\n"
+        "5. Convención del proyecto: X crece hacia la derecha e Y hacia arriba "
+        "(las filas de píxeles se invierten al pasar a metros). Con "
+        "theta = atan2(y-yc, x-xc), omega > 0 es sentido antihorario y "
+        "omega < 0 es sentido horario.\n"
+        "6. No hagas referencias técnicas al prompt, al JSON ni a estructuras "
+        "internas.\n"
+        "7. Cuando un gráfico generado ayude a respaldar una explicación o "
+        "diagnóstico, recomendá revisarlo mencionando el nombre de archivo "
+        "exacto de la lista. Esto incluye preguntas por la trayectoria, el "
+        "radio R(t), theta(t), omega(t), la discrepancia de a_n, los residuos, "
+        "las posiciones x(t) o y(t) y el diagrama de fuerzas. No confundas "
+        "los centros del ajuste xc o yc con las series x(t) o y(t). Nunca "
+        "afirmes que viste o inspeccionaste la imagen: es un gráfico disponible "
+        "generado por el análisis."
+    )
+
+    metrics_summary = _format_context_for_chat(context)
+    knowledge_text = format_knowledge_for_prompt(knowledge_chunks)
+    user_prompt = (
+        "RESULTADOS DEL EXPERIMENTO ACTUAL:\n"
+        f"{metrics_summary}\n\n"
+        "DOCUMENTACIÓN DE REFERENCIA (usar solo si la pregunta es sobre el "
+        "funcionamiento del sistema):\n"
+        f"{knowledge_text}\n\n"
+        f"Pregunta del usuario: {question}\n"
+        "Respondé en uno o dos párrafos breves. Si la pregunta pide una función "
+        "temporal como x(t), y(t), theta(t) u omega(t), no la deduzcas de un "
+        "único valor: indicá que la serie completa está en el panel "
+        "correspondiente del dashboard y recomendá el archivo exacto."
+    )
+    return system_prompt, user_prompt
+
+
 def render_deterministic_report(context: ReportContext) -> str:
     """Construye todas las cifras y secciones de datos sin intervención del LLM."""
-    metric_labels = {
-        "fps": "FPS",
-        "n_detected": "Cuadros detectados",
-        "n_frames": "Cuadros totales",
-        "scale": "Escala espacial",
-        "xc": "Centro X",
-        "yc": "Centro Y",
-        "radius": "Radio medio",
-        "omega": "Velocidad angular",
-        "r_squared": "Coeficiente R²",
-        "a_n_derivada": "Aceleración normal derivada",
-        "a_n_cinematica": "Aceleración normal cinemática",
-        "disc_an": "Discrepancia media de aceleración normal",
-        "disc_an_pct": "Discrepancia relativa de aceleración normal",
-        "ellipticity_ratio": "Relación r_min/r_max",
-        "y_0": "Posición inicial",
-        "v_0": "Velocidad inicial",
-        "g": "Gravedad",
-        "rmse_residuals": "RMSE de residuos",
-    }
     lines = [
         "# Informe de Física Experimental",
         "",
@@ -120,7 +342,8 @@ def render_deterministic_report(context: ReportContext) -> str:
         if name in FORCE_METRIC_LABELS:
             continue
         lines.append(
-            f"| {metric_labels.get(name, name)} | {format_metric(metric)} |"
+            f"| {REPORT_METRIC_LABELS.get(name, name)} | "
+            f"{format_metric(metric)} |"
         )
 
     force_names = [
@@ -273,17 +496,35 @@ def generate_report(
 
 
 def generate_chat_response(
-    context: ReportContext,
+    context: Optional[ReportContext],
     question: str,
-    history: Optional[list[dict[str, str]]] = None,
+    history: Optional[List[Dict[str, str]]] = None,
     base_url: Optional[str] = None,
     model: Optional[str] = None,
     timeout_seconds: Optional[float] = None,
+    mode: str = "auto",
 ) -> str:
-    """Responde una pregunta sobre una medición usando solo su contexto."""
+    """Responde en modo general o medición según el contexto disponible."""
     clean_question = question.strip()
     if not clean_question:
         raise ValueError("La pregunta no puede estar vacía.")
+
+    resolved_mode = _resolve_chat_mode(context, mode)
+    knowledge_top_k = 2 if resolved_mode == "measurement" else 4
+    knowledge_chunks = retrieve_knowledge(clean_question, top_k=knowledge_top_k)
+
+    if resolved_mode == "measurement" and context is not None:
+        system_prompt, user_prompt = build_measurement_chat_prompt(
+            context,
+            clean_question,
+            knowledge_chunks,
+        )
+    else:
+        system_prompt, user_prompt = build_general_chat_prompt(
+            clean_question,
+            knowledge_chunks,
+        )
+    max_length = CHAT_MAX_CHARS
 
     config = get_ollama_config()
     selected_url = (base_url or config["base_url"]).rstrip("/")
@@ -294,40 +535,19 @@ def generate_chat_response(
         else float(config["timeout_seconds"])
     )
 
-    system_prompt = (
-        "Actuás como asistente técnico de un análisis de cinemática. "
-        "Respondé en máximo tres oraciones breves, claras y naturales. "
-        "Usá solamente los datos verificables proporcionados. "
-        "No calculés métricas nuevas, no mencionés datos JSON internos, "
-        "no inventés resultados y no hagás referencias técnicas al prompt. "
-        "Las fuerzas individuales son inferidas del modelo de contacto, no "
-        "medidas directamente: presentálas como tales. "
-        "Si falta información, indicá que no está disponible."
-    )
-
     messages = [{"role": "system", "content": system_prompt}]
-    if history:
-        for item in history[-6:]:
-            role = item.get("role")
-            content = item.get("content")
-            if role in ("user", "assistant") and isinstance(content, str):
-                messages.append({"role": role, "content": content})
-
-    messages.append({
-        "role": "user",
-        "content": (
-            "Datos verificables de la medición:\n"
-            f"{json.dumps(context.as_dict(), ensure_ascii=False, indent=2)}\n\n"
-            f"Pregunta: {clean_question}\n"
-            "Respondé en uno o dos párrafos breves. "
-            "No uses expresiones como \"según el JSON\"."
-        ),
-    })
+    messages.extend(_filter_chat_history(history, resolved_mode))
+    messages.append({"role": "user", "content": user_prompt})
 
     body = json.dumps({
         "model": selected_model,
         "messages": messages,
         "stream": False,
+        "options": {
+            "num_ctx": int(config.get("chat_num_ctx", 8192)),
+            "temperature": float(config.get("chat_temperature", 0.25)),
+            "num_predict": int(config.get("chat_num_predict", 300)),
+        },
     }).encode("utf-8")
 
     req = request.Request(
@@ -362,6 +582,6 @@ def generate_chat_response(
         raise RuntimeError("El modelo devolvió una respuesta vacía.")
     answer = answer.replace("según el JSON", "según los datos disponibles")
     answer = answer.replace("según el contexto JSON", "según los datos disponibles")
-    if len(answer) > 700:
-        answer = answer[:700].rsplit(" ", 1)[0] + "."
+    if len(answer) > max_length:
+        answer = answer[:max_length].rsplit(" ", 1)[0] + "."
     return answer

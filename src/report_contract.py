@@ -24,6 +24,29 @@ FORCE_METRIC_LABELS = {
 }
 
 
+# Etiquetas compartidas por el informe determinista y el chat local.
+REPORT_METRIC_LABELS = {
+    "fps": "FPS",
+    "n_detected": "Cuadros detectados",
+    "n_frames": "Cuadros totales",
+    "scale": "Escala espacial",
+    "xc": "Centro X",
+    "yc": "Centro Y",
+    "radius": "Radio medio",
+    "omega": "Velocidad angular",
+    "r_squared": "Coeficiente R²",
+    "a_n_derivada": "Aceleración normal derivada",
+    "a_n_cinematica": "Aceleración normal cinemática",
+    "disc_an": "Discrepancia media de aceleración normal",
+    "disc_an_pct": "Discrepancia relativa de aceleración normal",
+    "ellipticity_ratio": "Relación r_min/r_max",
+    "y_0": "Posición inicial",
+    "v_0": "Velocidad inicial",
+    "g": "Gravedad experimental",
+    "rmse_residuals": "RMSE de residuos",
+}
+
+
 @dataclass(frozen=True)
 class ReportMetric:
     value: float

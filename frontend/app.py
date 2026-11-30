@@ -24,6 +24,10 @@ from streamlit_image_coordinates import streamlit_image_coordinates
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, ROOT)
 
+from src.assistant_knowledge import (  # noqa: E402
+    knowledge_sources,
+    retrieve_knowledge,
+)
 from src.dynamics import (  # noqa: E402
     G_LOCAL,
     MOTION_TYPES,
@@ -72,6 +76,12 @@ if "pipeline_results" not in st.session_state:
     st.session_state["pipeline_results"] = None
 if "demo_results" not in st.session_state:
     st.session_state["demo_results"] = None
+if "assistant_chat" not in st.session_state:
+    st.session_state["assistant_chat"] = []
+if "assistant_chat_pending" not in st.session_state:
+    st.session_state["assistant_chat_pending"] = None
+if "assistant_chat_use_measurement" not in st.session_state:
+    st.session_state["assistant_chat_use_measurement"] = False
 
 
 # --------------------------------------------------------------------------- #
@@ -87,6 +97,244 @@ def _format_force_value(metric: Dict[str, Any]) -> str:
     else:
         text = f"{value:.4g}"
     return f"{text} {unit}".strip() if unit else text
+
+
+def _measurement_id(source: str, result: Dict[str, Any]) -> str:
+    reference = (
+        result.get("dashboard_path")
+        or result.get("video_path")
+        or "medicion"
+    )
+    return f"{source}:{os.path.basename(str(reference))}"
+
+
+def _available_measurements() -> list[tuple[str, str, Dict[str, Any]]]:
+    measurements = []
+    pipeline_result = st.session_state.get("pipeline_results")
+    if isinstance(pipeline_result, dict):
+        measurements.append((
+            "Video subido",
+            _measurement_id("video", pipeline_result),
+            pipeline_result,
+        ))
+    demo_result = st.session_state.get("demo_results")
+    if isinstance(demo_result, dict):
+        label = (
+            "Demo de caída libre"
+            if demo_result.get("motion_type") == "caida_libre"
+            else "Demo circular"
+        )
+        measurements.append((
+            label,
+            _measurement_id("demo", demo_result),
+            demo_result,
+        ))
+    return measurements
+
+
+def _chat_history(
+    mode: str,
+    measurement_id: Optional[str] = None,
+) -> list[Dict[str, Any]]:
+    history = []
+    for message in st.session_state.get("assistant_chat", []):
+        if not isinstance(message, dict):
+            continue
+        if message.get("mode") != mode:
+            continue
+        if mode == "measurement" and message.get("measurement_id") != measurement_id:
+            continue
+        role = message.get("role")
+        content = message.get("content")
+        if role in ("user", "assistant") and isinstance(content, str):
+            history.append(message)
+    return history
+
+
+def _append_chat_message(
+    role: str,
+    content: str,
+    mode: str,
+    measurement_id: Optional[str] = None,
+    measurement_label: Optional[str] = None,
+    sources: Optional[tuple[str, ...]] = None,
+) -> None:
+    message: Dict[str, Any] = {
+        "role": role,
+        "content": content,
+        "mode": mode,
+    }
+    if measurement_id is not None:
+        message["measurement_id"] = measurement_id
+    if measurement_label is not None:
+        message["measurement_label"] = measurement_label
+    if sources:
+        message["sources"] = list(sources)
+    st.session_state["assistant_chat"].append(message)
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def _ollama_status() -> Dict[str, Any]:
+    return check_ollama_connection(timeout_seconds=1.5)
+
+
+def render_assistant_chat() -> None:
+    """Muestra un chat general que puede usar la medición procesada."""
+    st.subheader("💬 Asistente de física y del agente")
+    st.caption(
+        "Consultá conceptos de física, el funcionamiento del agente o la "
+        "medición procesada."
+    )
+
+    measurements = _available_measurements()
+    has_measurement = bool(measurements)
+    if not has_measurement and st.session_state.get("assistant_chat_use_measurement"):
+        st.session_state["assistant_chat_use_measurement"] = False
+
+    use_measurement = st.toggle(
+        "Usar la medición procesada",
+        disabled=not has_measurement,
+        key="assistant_chat_use_measurement",
+        help=(
+            "Si está activo, el chat responde con los datos verificables de la "
+            "medición. Si está desactivado, responde en modo general."
+        ),
+    )
+
+    mode = "measurement" if use_measurement and has_measurement else "general"
+    measurement_id = None
+    measurement_label = None
+
+    if mode == "measurement":
+        if len(measurements) == 1:
+            measurement_label, measurement_id, _ = measurements[0]
+        else:
+            labels = [item[0] for item in measurements]
+            selected_label = st.selectbox(
+                "Medición activa",
+                options=labels,
+                key="assistant_chat_measurement",
+            )
+            measurement_label, measurement_id, _ = measurements[
+                labels.index(selected_label)
+            ]
+        st.caption(f"Contexto activo: **{measurement_label}**")
+    else:
+        st.caption("Contexto activo: **general** · física y funcionamiento del agente")
+
+    try:
+        status = _ollama_status()
+        models = status.get("models", [])
+        model_text = ", ".join(models) if models else "ninguno detectado"
+        st.caption(f"Ollama disponible · modelos: {model_text}")
+    except Exception:
+        st.caption(
+            "Ollama no disponible. Iniciá `ollama serve` y descargá "
+            "`llama3.2:3b` para usar el chat."
+        )
+
+    for message in st.session_state.get("assistant_chat", []):
+        if not isinstance(message, dict):
+            continue
+        with st.chat_message(message.get("role", "assistant")):
+            st.markdown(str(message.get("content", "")))
+            message_mode = message.get("mode", "general")
+            if message_mode == "measurement":
+                label = message.get("measurement_label")
+                st.caption(
+                    f"Modo: medición · {label}" if label else "Modo: medición"
+                )
+            else:
+                st.caption("Modo: general")
+            if message.get("sources"):
+                st.caption("Fuentes: " + ", ".join(message["sources"]))
+
+    pending = st.session_state.get("assistant_chat_pending")
+    if isinstance(pending, dict):
+        pending_mode = pending.get("mode", "general")
+        pending_measurement_id = pending.get("measurement_id")
+        pending_measurement_label = pending.get("measurement_label")
+        pending_result = next(
+            (
+                result
+                for _, identifier, result in measurements
+                if identifier == pending_measurement_id
+            ),
+            None,
+        )
+        history = _chat_history(pending_mode, pending_measurement_id)
+        if (
+            history
+            and history[-1].get("role") == "user"
+            and history[-1].get("content") == pending.get("question")
+        ):
+            history = history[:-1]
+
+        with st.chat_message("assistant"):
+            with st.spinner("Consultando el modelo local..."):
+                try:
+                    pending_context = (
+                        build_report_context(pending_result)
+                        if pending_mode == "measurement"
+                        and isinstance(pending_result, dict)
+                        else None
+                    )
+                    question = str(pending.get("question", ""))
+                    answer = generate_chat_response(
+                        pending_context,
+                        question,
+                        history=history,
+                        mode=pending_mode,
+                    )
+                    sources = (
+                        knowledge_sources(retrieve_knowledge(question, top_k=4))
+                        if pending_mode == "general"
+                        else ()
+                    )
+                    _append_chat_message(
+                        "assistant",
+                        answer,
+                        pending_mode,
+                        measurement_id=pending_measurement_id,
+                        measurement_label=pending_measurement_label,
+                        sources=sources,
+                    )
+                    st.markdown(answer)
+                    if sources:
+                        st.caption("Fuentes: " + ", ".join(sources))
+                except Exception as exc:  # noqa: BLE001
+                    error_text = f"No se pudo consultar el modelo local: {exc}"
+                    _append_chat_message(
+                        "assistant",
+                        error_text,
+                        pending_mode,
+                        measurement_id=pending_measurement_id,
+                        measurement_label=pending_measurement_label,
+                    )
+                    st.error(error_text)
+
+        st.session_state["assistant_chat_pending"] = None
+        st.rerun()
+
+    chat_question = st.chat_input(
+        "Preguntá sobre física, el agente o la medición...",
+        key="assistant_chat_input",
+    )
+    if chat_question:
+        _append_chat_message(
+            "user",
+            chat_question,
+            mode,
+            measurement_id=measurement_id,
+            measurement_label=measurement_label,
+        )
+        st.session_state["assistant_chat_pending"] = {
+            "question": chat_question,
+            "mode": mode,
+            "measurement_id": measurement_id,
+            "measurement_label": measurement_label,
+        }
+        st.rerun()
 
 
 def render_force_results(res: Dict[str, Any]) -> None:
@@ -316,52 +564,6 @@ def render_results(res: Dict[str, Any]) -> None:
             key=f"dl_{report_key}",
         )
 
-    st.subheader("Chat sobre esta medición")
-    chat_key = f"chat_{os.path.basename(res.get('dashboard_path', 'medicion'))}"
-    pending_key = f"{chat_key}_pending"
-    if chat_key not in st.session_state:
-        st.session_state[chat_key] = []
-    if pending_key not in st.session_state:
-        st.session_state[pending_key] = None
-
-    for message in st.session_state[chat_key]:
-        with st.chat_message(message["role"]):
-            st.markdown(message["content"])
-
-    pending_question = st.session_state[pending_key]
-    if pending_question:
-        with st.chat_message("assistant"):
-            with st.spinner("Consultando el modelo local..."):
-                try:
-                    answer = generate_chat_response(
-                        report_context,
-                        pending_question,
-                        history=st.session_state[chat_key],
-                    )
-                    st.session_state[chat_key].append({
-                        "role": "assistant",
-                        "content": answer,
-                    })
-                except Exception as exc:  # noqa: BLE001
-                    st.session_state[chat_key].append({
-                        "role": "assistant",
-                        "content": f"No se pudo consultar el modelo local: {exc}",
-                    })
-        st.session_state[pending_key] = None
-        st.rerun()
-
-    chat_question = st.chat_input(
-        "Consultá resultados, discrepancias o limitaciones",
-        key=f"input_{chat_key}",
-    )
-    if chat_question:
-        st.session_state[chat_key].append({
-            "role": "user",
-            "content": chat_question,
-        })
-        st.session_state[pending_key] = chat_question
-        st.rerun()
-
 
 def run_with_progress(**kwargs: Any) -> Dict[str, Any]:
     """Ejecuta el pipeline correspondiente mostrando una barra de progreso."""
@@ -583,6 +785,11 @@ def save_tracker_file() -> Optional[str]:
 st.title("⚪️ Agente de Cinemática y Visión por Computadora")
 st.caption("Laboratorio de Física Línea III · Análisis Vectorial de Movimiento Circular")
 
+with st.container():
+    render_assistant_chat()
+
+st.divider()
+
 tab_upload, tab_demo = st.tabs(["📤 Subir y calibrar video filmado", "🧪 Demo sintética"])
 
 with tab_upload:
@@ -795,9 +1002,11 @@ with tab_upload:
                 tracker_path = save_tracker_file()
                 try:
                     res = run_with_progress(**base_kwargs(active_video_path, tracker_path))
-                    st.session_state["pipeline_results"] = res
                 except Exception as exc:  # noqa: BLE001
                     st.error(f"No se pudo procesar el video: {exc}")
+                else:
+                    st.session_state["pipeline_results"] = res
+                    st.rerun()
         with c_clean:
             if st.session_state.get("pipeline_results") is not None:
                 if st.button("🗑️ Limpiar resultados", width="stretch"):
@@ -847,6 +1056,8 @@ with tab_demo:
                 st.session_state["demo_results"] = run_with_progress(**demo_kwargs)
             except Exception as exc:  # noqa: BLE001
                 st.error(f"Falló la demo circular: {exc}")
+            else:
+                st.rerun()
 
     with c_demo_free:
         if st.button("🧪 Demo caída libre", type="primary", width="stretch"):
@@ -875,6 +1086,8 @@ with tab_demo:
                 st.session_state["demo_results"] = run_with_progress(**demo_kwargs)
             except Exception as exc:  # noqa: BLE001
                 st.error(f"Falló la demo de caída libre: {exc}")
+            else:
+                st.rerun()
 
     with c_clear_demo:
         if st.session_state.get("demo_results") is not None:
