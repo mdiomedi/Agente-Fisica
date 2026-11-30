@@ -172,16 +172,24 @@ Agente-Fisica/
 │   ├── 01_familiarizacion_y_caida_libre.ipynb    <-- Taller didáctico: Pelota cayendo
 │   └── 02_agente_movimiento_circular.ipynb       <-- Pipeline central: Movimiento circular
 ├── src/
+│   ├── pipeline.py            <-- Orquesta calibración → tracking → cinemática → fuerzas → render
 │   ├── tracking.py            <-- OpenCV HSV sub-píxel y YOLO Ultralytics
 │   ├── calibration.py         <-- Escala px/m, Kåsa (círculo) y chequeo perspectiva
 │   ├── kinematics.py          <-- Cinemática cartesiana, Savitzky-Golay, polares y versores
-│   ├── visualizer.py          <-- Dashboards de alta resolución y renderizado con overlay
+│   ├── dynamics.py            <-- Resultante, peso, modelos de contacto, μ y unidades N/kg
+│   ├── visualizer.py          <-- Dashboards, DCL en PNG y videos con overlay cinemático/dinámico
+│   ├── report_contract.py     <-- Contexto normalizado para informe y chat
+│   ├── report_generator.py    <-- Borrador Markdown y chat con Ollama local
 │   └── tracker_comparison.py  <-- Ingesta de archivos Tracker y métricas RMSE / z-score
 ├── scripts/
 │   ├── generate_synthetic_falling_ball.py  <-- Generador de video sintético de caída
 │   ├── generate_synthetic_video.py         <-- Generador de video sintético circular
 │   ├── demo_caida_libre.py                 <-- Demo rápida ejecutable de caída libre
 │   └── demo_movimiento_circular.py         <-- Demo rápida ejecutable circular
+├── docs/
+│   ├── FUNCIONALIDADES_FISICAS.md          <-- Modelo físico y matemático completo
+│   ├── GUIA_FUERZAS_Y_DCL.md               <-- Guía práctica de fuerzas y DCL
+│   └── API_PIPELINE.md                     <-- Parámetros y resultados de los pipelines
 ├── GUIA_FAMILIARIZACION_TECNOLOGIAS.md     <-- Este documento
 ├── PLAN_PROYECTO.md                        <-- Cronograma y fases de entrega
 └── INSTRUCCIONES_AGENTE.md                 <-- Directivas pedagógicas y de la cátedra

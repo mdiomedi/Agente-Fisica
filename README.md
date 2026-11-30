@@ -98,8 +98,8 @@ El modelo solo redacta o responde a partir del contexto normalizado calculado po
 
 | Cuaderno | Descripción | Enlace |
 | :--- | :--- | :--- |
-| **`notebooks/01_familiarizacion_y_caida_libre.ipynb`** | Taller guiado: OpenCV HSV, calibración, derivación numérica, filtro Savitzky-Golay, cálculo de $g$ y video con overlay vectorial. | [Abrir Cuaderno](file:///home/md/Agente-Fisica/notebooks/01_familiarizacion_y_caida_libre.ipynb) |
-| **`notebooks/02_agente_movimiento_circular.ipynb`** | Pipeline central: ajuste del centro (Kåsa), chequeo de perspectiva, coordenadas polares e intrínsecas ($\hat{u}_t, \hat{u}_n$), contraste $a_n$ vs $\omega^2 R$ y validación vs Tracker. | [Abrir Cuaderno](file:///home/md/Agente-Fisica/notebooks/02_agente_movimiento_circular.ipynb) |
+| **`notebooks/01_familiarizacion_y_caida_libre.ipynb`** | Taller guiado: OpenCV HSV, calibración, derivación numérica, filtro Savitzky-Golay, cálculo de $g$ y video con overlay vectorial. | [Abrir Cuaderno](notebooks/01_familiarizacion_y_caida_libre.ipynb) |
+| **`notebooks/02_agente_movimiento_circular.ipynb`** | Pipeline central: ajuste del centro (Kåsa), chequeo de perspectiva, coordenadas polares e intrínsecas ($\hat{u}_t, \hat{u}_n$), contraste $a_n$ vs $\omega^2 R$ y validación vs Tracker. | [Abrir Cuaderno](notebooks/02_agente_movimiento_circular.ipynb) |
 
 ---
 
@@ -125,6 +125,9 @@ El modelo solo redacta o responde a partir del contexto normalizado calculado po
 - `GUIA_PROCESAR_VIDEO_REAL.md`: Manual paso a paso para filmar, calibrar y procesar videos reales de laboratorio.
 - `GUIA_FAMILIARIZACION_TECNOLOGIAS.md`: Manual pedagógico detallado con explicaciones conceptuales y guía para la defensa oral.
 - `docs/FUNCIONALIDADES_FISICAS.md`: Descripción física y matemática de los pipelines, incluido el análisis de fuerzas y el DCL.
+- `docs/GUIA_FUERZAS_Y_DCL.md`: Guía práctica de controles, modelos de contacto, unidades y métricas de fuerza.
+- `docs/API_PIPELINE.md`: Referencia de parámetros y resultados de ambos pipelines.
+- `docs/ESTADO_RAMA.md`: Resumen de fases, commits y verificación de esta rama.
 - `DOCUMENTACION_10-10.md`: Registro oficial de avances y estado del proyecto con fecha 10-10.
 - `DEUDA_TECNICA.md`: Diagnóstico de limitaciones actuales, brecha hacia agente cognitivo y roadmap de evolución técnica.
 - `PLAN_PROYECTO.md`: Cronograma y fases de entrega del proyecto.

@@ -135,6 +135,8 @@ El movimiento horizontal se asume nulo (\(x \approx \text{cte}\)), lo que permit
 
 ### 3.4. Análisis de fuerzas en caída libre
 
+> Guía práctica de controles, unidades y métricas: [`GUIA_FUERZAS_Y_DCL.md`](GUIA_FUERZAS_Y_DCL.md).
+
 El módulo `src/dynamics.py` deriva las magnitudes dinámicas de la cinemática medida:
 
 - **Resultante:** \(\vec F_{\text{neta}} = m\,\vec a_{\text{exp}}\), donde \(a_{\text{exp}} = g_{\text{exp}}\) proviene del ajuste MRUV. Si no se carga la masa, se reporta la aceleración en **N/kg**; nunca se inventa un valor en newtons.
@@ -304,6 +306,8 @@ Se reporta \(R^2\), RMSE de residuos y la matriz de covarianza, que permite eval
 \]
 
 ### 4.10. Análisis dinámico y diagrama de cuerpo libre
+
+> La referencia de parámetros de los pipelines está en [`API_PIPELINE.md`](API_PIPELINE.md).
 
 Se soportan dos variantes: `circular_horizontal` y `circular_vertical`.
 

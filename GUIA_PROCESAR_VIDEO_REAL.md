@@ -203,6 +203,29 @@ render_annotated_video(
 )
 ```
 
+#### Paso 8: Análisis de fuerzas y diagrama de cuerpo libre
+
+Desde el frontend, después de cargar el video real:
+
+1. En **Movimiento a analizar**, elegir circular horizontal, circular vertical o caída libre.
+2. Si se conoce la masa del objeto, activar **Proporcionar masa conocida** y cargar masa e incerteza. Si no se carga, las fuerzas se reportan en **N/kg**.
+3. Elegir el **Modelo de contacto**:
+   - `hilo` si el objeto está atado a una cuerda;
+   - `superficie` si apoya sobre una superficie y puede haber fricción (en ese caso cargar `μ`);
+   - `generico` si no se conoce el mecanismo;
+   - `aire` solo para caída libre.
+4. Ajustar **g de referencia** si se mide gravedad local propia; por defecto es `9.80665 m/s²`.
+5. En caída libre, revisar **Altura mínima del vuelo** para excluir cuadros posteriores al impacto.
+6. Usar **Escala de vectores de fuerza en el video** para hacer visibles las flechas. Si se pone en `0`, desaparecen del video anotado.
+
+Al procesar se generan tres artefactos nuevos:
+
+- **Análisis de fuerzas**: tabla con valor, incerteza y unidad de cada magnitud.
+- **Descargar diagrama de fuerzas (.png)**: DCL separado.
+- **Video anotado**: capa dinámica con resultante, peso y contacto/arrastre inferidos.
+
+Las fuerzas individuales son **inferidas del modelo elegido**, no medidas directamente. La resultante proviene de la aceleración observada. Para la interpretación completa de cada magnitud, ver [`docs/GUIA_FUERZAS_Y_DCL.md`](docs/GUIA_FUERZAS_Y_DCL.md).
+
 ---
 
 ### 3. SCRIPT LLAVE EN MANO: `scripts/procesar_video_real.py`

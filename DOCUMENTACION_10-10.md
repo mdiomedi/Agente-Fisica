@@ -9,6 +9,8 @@
 - **Docente / Ayudante a cargo**: **Cris**
 - **Plataforma de Ejecución**: Python 3.10+ / Entorno virtual `uv` / Google Colab con aceleración GPU (CUDA).
 
+> **Nota**: Este documento es un registro histórico al 10-10. Para el estado actual de la rama con análisis de fuerzas, DCL, frontend y tests, ver [`docs/ESTADO_RAMA.md`](docs/ESTADO_RAMA.md).
+
 ---
 
 ### 1. ALCANCE Y PRINCIPIOS METODOLÓGICOS DEL PROYECTO

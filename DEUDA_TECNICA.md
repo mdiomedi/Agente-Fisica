@@ -55,14 +55,14 @@ Sin embargo, desde la perspectiva formal de las **Ciencias de la Computación e 
 
 ---
 
-#### 📌 DT-04: Módulo de Razonamiento Físico y Redacción Automatizada con LLM
-- **Problema actual**: Las métricas físicas se exportan como tablas de números (`posiciones_crudas.csv`, `dashboard.png`). La interpretación cualitativa y la redacción de la sección de limitaciones obligatoria de la cátedra debe ser hecha manualmente por los alumnos.
-- **Deuda**: El agente no "comunica" sus hallazgos en lenguaje natural científico.
-- **Solución propuesta**:
-  1. Envolver el pipeline en un agente con acceso a LLM (ej. Gemini API / OpenAI API / Ollama local).
-  2. El modelo recibe como contexto las discrepancias numéricas, los residuos y los chequeos de perspectiva.
-  3. El agente redacta automáticamente un borrador del informe final:
-     > *"En el intervalo $t \in [1.2, 1.8]$ s se detectó un incremento de la incerteza debido a desenfoque por movimiento ($v_t > 3.0$ m/s). No obstante, el contraste entre $a_n$ derivada y $\omega^2 R$ arroja una compatibilidad del 98.7% con $z = 0.85 \le 2$."*
+#### 📌 DT-04: Módulo de Razonamiento Físico y Redacción Automatizada con LLM (parcialmente resuelto)
+- **Estado actual**: Ya está implementado el informe y el chat local con **Ollama**. `src/report_contract.py` normaliza métricas, validaciones y limitaciones; `src/report_generator.py` genera un borrador en Markdown y responde preguntas usando ese contexto. Hay un informe determinista de respaldo si Ollama no está disponible.
+- **Deuda restante**: El borrador todavía no fue validado con videos reales del laboratorio, los prompts no se ajustaron para cada tipo de experiencia y la configuración depende de variables de entorno (`OLLAMA_BASE_URL`, `OLLAMA_MODEL`, `OLLAMA_TIMEOUT`).
+- **Mejoras propuestas**:
+  1. Revisar el tono y la precisión del informe con datos reales de la Línea II.
+  2. Incorporar explícitamente las fuerzas inferidas y sus limitaciones en el prompt de caída libre.
+  3. Permitir seleccionar modelo/baseURL desde la interfaz sin editar variables de entorno.
+  4. Evaluar proveedores externos solo si la cátedra autoriza enviar datos fuera de la máquina local.
 
 ---
 
