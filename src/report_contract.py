@@ -44,6 +44,45 @@ REPORT_METRIC_LABELS = {
     "v_0": "Velocidad inicial",
     "g": "Gravedad experimental",
     "rmse_residuals": "RMSE de residuos",
+    "x_min_filt": "Mínimo x filtrado",
+    "x_max_filt": "Máximo x filtrado",
+    "y_min_filt": "Mínimo y filtrado",
+    "y_max_filt": "Máximo y filtrado",
+}
+
+CIRCULAR_DASHBOARD_BASE_PANELS = (
+    "1. Trayectoria en el Plano (x, y)",
+    "2. Constancia del Radio R(t) (Chequeo de Perspectiva)",
+    "3. Posición Angular theta(t) vs. Tiempo",
+    "4. Velocidad Angular omega(t)",
+    "5. Contraste Físico: a_n(derivada) vs. omega²·R",
+    "6. Residuos del Contraste Físico de Aceleración",
+    "7. Posición Horizontal x(t) vs. Tiempo",
+    "8. Posición Vertical y(t) vs. Tiempo",
+)
+CIRCULAR_DASHBOARD_FORCE_PANELS = (
+    "9. Componentes de la fuerza resultante (intrínsecas)",
+    "10. Diagrama de cuerpo libre",
+)
+FREE_FALL_DASHBOARD_BASE_PANELS = (
+    "1. Altura y(t) vs. Tiempo (Pelota Cayendo)",
+    "2. Velocidad Vertical vy(t) vs. Tiempo",
+    "3. Aceleración ay(t) y Demostración de Ruido",
+    "4. Trayectoria Espacial en el Plano (x, y)",
+)
+FREE_FALL_DASHBOARD_FORCE_PANELS = (
+    "5. Fuerza vertical: peso vs. resultante",
+    "6. Diagrama de cuerpo libre",
+)
+DASHBOARD_PANELS_BY_EXPERIMENT = {
+    "movimiento_circular": (
+        CIRCULAR_DASHBOARD_BASE_PANELS,
+        CIRCULAR_DASHBOARD_FORCE_PANELS,
+    ),
+    "caida_libre": (
+        FREE_FALL_DASHBOARD_BASE_PANELS,
+        FREE_FALL_DASHBOARD_FORCE_PANELS,
+    ),
 }
 
 
@@ -220,6 +259,14 @@ def build_report_context(
                 "",
             ),
         })
+        for name in (
+            "x_min_filt",
+            "x_max_filt",
+            "y_min_filt",
+            "y_max_filt",
+        ):
+            if name in pipeline_result:
+                metrics[name] = _metric(pipeline_result[name], "m")
     elif experiment_type == "caida_libre":
         free_fall_required = (
             "y_0",

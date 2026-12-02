@@ -12,6 +12,7 @@ from src.assistant_knowledge import (
     retrieve_knowledge,
 )
 from src.report_contract import (
+    DASHBOARD_PANELS_BY_EXPERIMENT,
     FORCE_METRIC_LABELS,
     REPORT_METRIC_LABELS,
     ReportContext,
@@ -24,6 +25,10 @@ DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 DEFAULT_OLLAMA_MODEL = "llama3.2:3b"
 CHAT_MODES = ("auto", "general", "measurement")
 CHAT_MAX_CHARS = 1500
+DEFAULT_CHAT_HISTORY_MESSAGES = 12
+MAX_CHAT_HISTORY_MESSAGES = 20
+DEFAULT_CHAT_HISTORY_CHARS = 12000
+MAX_CHAT_HISTORY_CHARS = 20000
 ARTIFACT_DESCRIPTIONS = {
     "dashboard_path": (
         "Panel de gráficos del análisis: trayectoria X-Y con ajuste circular, "
@@ -45,7 +50,16 @@ ARTIFACT_FALLBACK_DESCRIPTION = "Artefacto generado por el análisis."
 CHAT_METRIC_LABEL_OVERRIDES = {
     "xc": "Centro del ajuste X (xc, no es x(t))",
     "yc": "Centro del ajuste Y (yc, no es y(t))",
+    "radius": "Radio medio (incertidumbre 1σ)",
 }
+
+
+def _bounded_env_int(name: str, default: int, lower: int, upper: int) -> int:
+    try:
+        value = int(os.getenv(name, str(default)))
+    except ValueError:
+        value = default
+    return max(lower, min(value, upper))
 
 
 def get_ollama_config() -> Dict[str, Any]:
@@ -56,6 +70,18 @@ def get_ollama_config() -> Dict[str, Any]:
         "chat_num_ctx": int(os.getenv("OLLAMA_CHAT_NUM_CTX", "8192")),
         "chat_temperature": float(os.getenv("OLLAMA_CHAT_TEMPERATURE", "0.25")),
         "chat_num_predict": int(os.getenv("OLLAMA_CHAT_NUM_PREDICT", "300")),
+        "chat_history_messages": _bounded_env_int(
+            "OLLAMA_CHAT_HISTORY_MESSAGES",
+            DEFAULT_CHAT_HISTORY_MESSAGES,
+            0,
+            MAX_CHAT_HISTORY_MESSAGES,
+        ),
+        "chat_history_chars": _bounded_env_int(
+            "OLLAMA_CHAT_HISTORY_CHARS",
+            DEFAULT_CHAT_HISTORY_CHARS,
+            0,
+            MAX_CHAT_HISTORY_CHARS,
+        ),
     }
 
 
@@ -135,9 +161,33 @@ def _resolve_chat_mode(
 def _filter_chat_history(
     history: Optional[List[Dict[str, str]]],
     mode: str,
+    max_messages: Optional[int] = None,
+    max_chars: Optional[int] = None,
 ) -> List[Dict[str, str]]:
     if not history:
         return []
+
+    config = get_ollama_config()
+    limit_messages = max_messages if max_messages is not None else config.get(
+        "chat_history_messages",
+        DEFAULT_CHAT_HISTORY_MESSAGES,
+    )
+    limit_chars = max_chars if max_chars is not None else config.get(
+        "chat_history_chars",
+        DEFAULT_CHAT_HISTORY_CHARS,
+    )
+
+    try:
+        limit_messages = max(0, int(limit_messages))
+    except (TypeError, ValueError):
+        limit_messages = DEFAULT_CHAT_HISTORY_MESSAGES
+    limit_messages = min(limit_messages, MAX_CHAT_HISTORY_MESSAGES)
+
+    try:
+        limit_chars = max(0, int(limit_chars))
+    except (TypeError, ValueError):
+        limit_chars = DEFAULT_CHAT_HISTORY_CHARS
+    limit_chars = min(limit_chars, MAX_CHAT_HISTORY_CHARS)
 
     filtered = []
     for item in history:
@@ -151,7 +201,23 @@ def _filter_chat_history(
         if item_mode is not None and item_mode != mode:
             continue
         filtered.append({"role": role, "content": content})
-    return filtered[-6:]
+
+    if limit_messages == 0 or limit_chars == 0:
+        return []
+    recent = filtered[-limit_messages:]
+
+    limited: List[Dict[str, str]] = []
+    total_chars = 0
+    for item in reversed(recent):
+        content = item["content"]
+        size = len(content)
+        if limited and total_chars + size > limit_chars:
+            break
+        limited.append(item)
+        total_chars += size
+        if total_chars >= limit_chars:
+            break
+    return list(reversed(limited))
 
 
 def build_general_chat_prompt(
@@ -199,6 +265,27 @@ def _format_metric_for_chat(metric: ReportMetric) -> str:
         return f"{value}{unit}"
     uncertainty = _format_chat_number(metric.uncertainty)
     return f"{value} ± {uncertainty}{unit}"
+
+
+def _format_dashboard_panels_for_chat(context: ReportContext) -> List[str]:
+    if "dashboard_path" not in context.artifacts:
+        return []
+    catalog = DASHBOARD_PANELS_BY_EXPERIMENT.get(context.experiment_type)
+    if not catalog:
+        return []
+    base_panels, force_panels = catalog
+    has_forces = "force_diagram_path" in context.artifacts
+    panels = base_panels + (force_panels if has_forces else ())
+    experiment_label = context.experiment_type.replace("_", " ")
+    lines = [
+        f"- Títulos exactos de los paneles del dashboard ({experiment_label}):"
+    ]
+    lines.extend(f"  - {panel}" for panel in panels)
+    if force_panels and not has_forces:
+        lines.append(
+            "  - Los paneles de fuerzas no están disponibles en esta medición."
+        )
+    return lines
 
 
 def _format_context_for_chat(context: ReportContext) -> str:
@@ -261,6 +348,8 @@ def _format_context_for_chat(context: ReportContext) -> str:
             )
             lines.append(f"  * {filename}: {description}")
 
+    lines.extend(_format_dashboard_panels_for_chat(context))
+
     return "\n".join(lines)
 
 
@@ -295,10 +384,16 @@ def build_measurement_chat_prompt(
         "diagnóstico, recomendá revisarlo mencionando el nombre de archivo "
         "exacto de la lista. Esto incluye preguntas por la trayectoria, el "
         "radio R(t), theta(t), omega(t), la discrepancia de a_n, los residuos, "
-        "las posiciones x(t) o y(t) y el diagrama de fuerzas. No confundas "
-        "los centros del ajuste xc o yc con las series x(t) o y(t). Nunca "
-        "afirmes que viste o inspeccionaste la imagen: es un gráfico disponible "
-        "generado por el análisis."
+        "las posiciones x(t) o y(t) y el diagrama de fuerzas. Cuando "
+        "recomiendes un panel, citá su número y título exacto de la lista. No "
+        "confundas los centros del ajuste xc o yc con las series x(t) o y(t). "
+        "Nunca afirmes que viste o inspeccionaste la imagen: es un gráfico "
+        "disponible generado por el análisis.\n"
+        "8. Si el usuario señala un error o pide revisar una respuesta "
+        "anterior, contrastá lo dicho previamente contra los RESULTADOS DEL "
+        "EXPERIMENTO ACTUAL y corregite basándote únicamente en los datos "
+        "numéricos verificables. El historial puede contener respuestas "
+        "incorrectas; los datos actuales tienen prioridad."
     )
 
     metrics_summary = _format_context_for_chat(context)
@@ -536,7 +631,14 @@ def generate_chat_response(
     )
 
     messages = [{"role": "system", "content": system_prompt}]
-    messages.extend(_filter_chat_history(history, resolved_mode))
+    messages.extend(
+        _filter_chat_history(
+            history,
+            resolved_mode,
+            config.get("chat_history_messages"),
+            config.get("chat_history_chars"),
+        )
+    )
     messages.append({"role": "user", "content": user_prompt})
 
     body = json.dumps({

@@ -13,6 +13,13 @@ import matplotlib.pyplot as plt
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 
+from src.report_contract import (
+    CIRCULAR_DASHBOARD_BASE_PANELS,
+    CIRCULAR_DASHBOARD_FORCE_PANELS,
+    FREE_FALL_DASHBOARD_BASE_PANELS,
+    FREE_FALL_DASHBOARD_FORCE_PANELS,
+)
+
 
 def ensure_h264_web_video(video_path: str) -> str:
     """
@@ -242,7 +249,7 @@ def plot_free_fall_dashboard(
 
     ax1.set_xlabel("Tiempo t [s]")
     ax1.set_ylabel("Posición vertical y [m]")
-    ax1.set_title("1. Altura y(t) vs. Tiempo (Pelota Cayendo)", fontweight="bold")
+    ax1.set_title(FREE_FALL_DASHBOARD_BASE_PANELS[0], fontweight="bold")
     ax1.grid(True, linestyle="--", alpha=0.6)
     ax1.legend(loc="upper right", fontsize=9)
 
@@ -258,7 +265,7 @@ def plot_free_fall_dashboard(
 
     ax2.set_xlabel("Tiempo t [s]")
     ax2.set_ylabel("Velocidad vertical vy [m/s]")
-    ax2.set_title("2. Velocidad Vertical vy(t) vs. Tiempo", fontweight="bold")
+    ax2.set_title(FREE_FALL_DASHBOARD_BASE_PANELS[1], fontweight="bold")
     ax2.grid(True, linestyle="--", alpha=0.6)
     ax2.legend(loc="lower left", fontsize=9)
 
@@ -274,7 +281,7 @@ def plot_free_fall_dashboard(
 
     ax3.set_xlabel("Tiempo t [s]")
     ax3.set_ylabel("Aceleración vertical ay [m/s²]")
-    ax3.set_title("3. Aceleración ay(t) y Demostración de Ruido", fontweight="bold")
+    ax3.set_title(FREE_FALL_DASHBOARD_BASE_PANELS[2], fontweight="bold")
     ax3.grid(True, linestyle="--", alpha=0.6)
     ax3.legend(loc="lower right", fontsize=9)
 
@@ -287,7 +294,7 @@ def plot_free_fall_dashboard(
 
     ax4.set_xlabel("Posición horizontal x [m]")
     ax4.set_ylabel("Posición vertical y [m]")
-    ax4.set_title("4. Trayectoria Espacial en el Plano (x, y)", fontweight="bold")
+    ax4.set_title(FREE_FALL_DASHBOARD_BASE_PANELS[3], fontweight="bold")
     ax4.grid(True, linestyle="--", alpha=0.6)
     ax4.legend(loc="upper right", fontsize=9)
 
@@ -330,7 +337,7 @@ def plot_free_fall_dashboard(
         ax5.axhline(0, color="gray", linestyle=":", alpha=0.7)
         ax5.set_xlabel("Tiempo t [s]")
         ax5.set_ylabel(f"Fuerza vertical [{unit}]")
-        ax5.set_title("5. Fuerza vertical: peso vs. resultante", fontweight="bold")
+        ax5.set_title(FREE_FALL_DASHBOARD_FORCE_PANELS[0], fontweight="bold")
         ax5.grid(True, linestyle="--", alpha=0.6)
         ax5.legend(loc="lower right", fontsize=8)
 
@@ -338,7 +345,7 @@ def plot_free_fall_dashboard(
         if force_diagram:
             _draw_force_arrows(ax6, force_diagram)
         ax6.set_title(
-            "6. Diagrama de cuerpo libre", fontweight="bold"
+            FREE_FALL_DASHBOARD_FORCE_PANELS[1], fontweight="bold"
         )
         summary = _summary_lines(force_summary)
         if summary:
@@ -528,7 +535,7 @@ def plot_kinematics_dashboard(
 
     ax1.set_xlabel("x [m]")
     ax1.set_ylabel("y [m]")
-    ax1.set_title("1. Trayectoria en el Plano (x, y)", fontweight="bold")
+    ax1.set_title(CIRCULAR_DASHBOARD_BASE_PANELS[0], fontweight="bold")
     ax1.set_aspect("equal", adjustable="box")
     ax1.grid(True, linestyle="--", alpha=0.6)
     ax1.legend(loc="upper right", fontsize=9)
@@ -547,7 +554,7 @@ def plot_kinematics_dashboard(
     )
     ax2.set_xlabel("Tiempo t [s]")
     ax2.set_ylabel("Radio R [m]")
-    ax2.set_title("2. Constancia del Radio R(t) (Chequeo de Perspectiva)", fontweight="bold")
+    ax2.set_title(CIRCULAR_DASHBOARD_BASE_PANELS[1], fontweight="bold")
     ax2.grid(True, linestyle="--", alpha=0.6)
     ax2.legend(loc="upper right", fontsize=9)
 
@@ -581,7 +588,7 @@ def plot_kinematics_dashboard(
 
     ax3.set_xlabel("Tiempo t [s]")
     ax3.set_ylabel("Ángulo theta [rad]")
-    ax3.set_title("3. Posición Angular theta(t) vs. Tiempo", fontweight="bold")
+    ax3.set_title(CIRCULAR_DASHBOARD_BASE_PANELS[2], fontweight="bold")
     ax3.grid(True, linestyle="--", alpha=0.6)
     ax3.legend(loc="upper left", fontsize=9)
 
@@ -591,7 +598,7 @@ def plot_kinematics_dashboard(
     ax4.plot(t, df["omega_filt"], "b-", linewidth=2, label="omega filtrado (Savitzky-Golay)")
     ax4.set_xlabel("Tiempo t [s]")
     ax4.set_ylabel("Velocidad angular omega [rad/s]")
-    ax4.set_title("4. Velocidad Angular omega(t)", fontweight="bold")
+    ax4.set_title(CIRCULAR_DASHBOARD_BASE_PANELS[3], fontweight="bold")
     ax4.grid(True, linestyle="--", alpha=0.6)
     ax4.legend(loc="upper right", fontsize=9)
 
@@ -601,7 +608,7 @@ def plot_kinematics_dashboard(
     ax5.plot(t, df["a_centripeta_cinematica"], "g--", linewidth=1.8, label="a_n = omega^2 * R (Cinemática)")
     ax5.set_xlabel("Tiempo t [s]")
     ax5.set_ylabel("Aceleración centrípeta a_n [m/s²]")
-    ax5.set_title("5. Contraste Físico: a_n(derivada) vs. omega²·R", fontweight="bold")
+    ax5.set_title(CIRCULAR_DASHBOARD_BASE_PANELS[4], fontweight="bold")
     ax5.grid(True, linestyle="--", alpha=0.6)
     ax5.legend(loc="upper right", fontsize=9)
 
@@ -612,7 +619,7 @@ def plot_kinematics_dashboard(
     ax6.axhline(0, color="k", linestyle=":", alpha=0.8)
     ax6.set_xlabel("Tiempo t [s]")
     ax6.set_ylabel("Error residual [m/s²]")
-    ax6.set_title("6. Residuos del Contraste Físico de Aceleración", fontweight="bold")
+    ax6.set_title(CIRCULAR_DASHBOARD_BASE_PANELS[5], fontweight="bold")
     ax6.grid(True, linestyle="--", alpha=0.6)
     ax6.legend(loc="upper right", fontsize=9)
 
@@ -621,7 +628,7 @@ def plot_kinematics_dashboard(
     ax7.plot(t, df["x_filt"], "b-", linewidth=2, label="x filtrado (Savitzky-Golay)")
     ax7.set_xlabel("Tiempo t [s]")
     ax7.set_ylabel("Posición horizontal x [m]")
-    ax7.set_title("7. Posición Horizontal x(t) vs. Tiempo", fontweight="bold")
+    ax7.set_title(CIRCULAR_DASHBOARD_BASE_PANELS[6], fontweight="bold")
     ax7.grid(True, linestyle="--", alpha=0.6)
     ax7.legend(loc="upper right", fontsize=9)
 
@@ -630,7 +637,7 @@ def plot_kinematics_dashboard(
     ax8.plot(t, df["y_filt"], "b-", linewidth=2, label="y filtrado (Savitzky-Golay)")
     ax8.set_xlabel("Tiempo t [s]")
     ax8.set_ylabel("Posición vertical y [m]")
-    ax8.set_title("8. Posición Vertical y(t) vs. Tiempo", fontweight="bold")
+    ax8.set_title(CIRCULAR_DASHBOARD_BASE_PANELS[7], fontweight="bold")
     ax8.grid(True, linestyle="--", alpha=0.6)
     ax8.legend(loc="upper right", fontsize=9)
 
@@ -649,7 +656,7 @@ def plot_kinematics_dashboard(
         ax9.set_xlabel("Tiempo t [s]")
         ax9.set_ylabel(f"Fuerza [{unit}]")
         ax9.set_title(
-            "9. Componentes de la fuerza resultante (intrínsecas)",
+            CIRCULAR_DASHBOARD_FORCE_PANELS[0],
             fontweight="bold",
         )
         ax9.grid(True, linestyle="--", alpha=0.6)
@@ -658,7 +665,7 @@ def plot_kinematics_dashboard(
         ax10 = axes[4, 1]
         if force_diagram:
             _draw_force_arrows(ax10, force_diagram)
-        ax10.set_title("10. Diagrama de cuerpo libre", fontweight="bold")
+        ax10.set_title(CIRCULAR_DASHBOARD_FORCE_PANELS[1], fontweight="bold")
         summary = _summary_lines(force_summary)
         if summary:
             ax10.text(

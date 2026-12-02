@@ -77,6 +77,19 @@ class ReportContractTests(unittest.TestCase):
         context = build_report_context(result)
         self.assertEqual(context.experiment_type, "caida_libre")
 
+    def test_circular_filtered_ranges_are_optional_metrics(self):
+        result = dict(self.result)
+        result.update(
+            x_min_filt=0.14,
+            x_max_filt=0.32,
+            y_min_filt=0.04,
+            y_max_filt=0.215,
+        )
+        context = build_report_context(result)
+        self.assertAlmostEqual(context.metrics["x_min_filt"].value, 0.14)
+        self.assertAlmostEqual(context.metrics["y_max_filt"].value, 0.215)
+        self.assertEqual(context.metrics["x_min_filt"].unit, "m")
+
     def test_force_metrics_and_limitations_are_in_contract(self):
         result = dict(self.result)
         result["force_metrics"] = {

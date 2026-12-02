@@ -10,3 +10,4 @@ jupyter>=1.0.0
 streamlit>=1.65.0
 imageio-ffmpeg>=0.5.0
 streamlit-image-coordinates>=0.4.1
+st-copy>=2.0.0

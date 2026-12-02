@@ -18,6 +18,7 @@ from typing import Any, Dict, Optional, Tuple
 import cv2
 import numpy as np
 import streamlit as st
+from st_copy import copy_button
 from streamlit_image_coordinates import streamlit_image_coordinates
 
 # Asegurar importación de src (raíz del proyecto)
@@ -48,6 +49,7 @@ DEMO_VIDEO = os.path.join(ROOT, "data", "videos", "movimiento_circular_sintetico
 DEMO_GROUND_TRUTH = os.path.join(ROOT, "data", "tracker", "sintetico_ground_truth.csv")
 DEMO_FREE_FALL_VIDEO = os.path.join(ROOT, "data", "videos", "pelota_cayendo_sintetica.mp4")
 DEMO_FREE_FALL_GROUND_TRUTH = os.path.join(ROOT, "data", "tracker", "caida_libre_ground_truth.csv")
+CHAT_MESSAGES_MAX_HEIGHT = 420
 
 st.set_page_config(
     page_title="Agente de Cinemática y Visión - Línea III",
@@ -180,11 +182,18 @@ def _ollama_status() -> Dict[str, Any]:
 
 def render_assistant_chat() -> None:
     """Muestra un chat general que puede usar la medición procesada."""
-    st.subheader("💬 Asistente de física y del agente")
-    st.caption(
-        "Consultá conceptos de física, el funcionamiento del agente o la "
-        "medición procesada."
-    )
+    title_col, clear_col = st.columns([6, 1])
+    with title_col:
+        st.subheader("💬 Asistente de física y del agente")
+        st.caption(
+            "Consultá conceptos de física, el funcionamiento del agente o la "
+            "medición procesada."
+        )
+    with clear_col:
+        if st.button("Limpiar chat", key="assistant_chat_clear", width="stretch"):
+            st.session_state["assistant_chat"] = []
+            st.session_state["assistant_chat_pending"] = None
+            st.rerun()
 
     measurements = _available_measurements()
     has_measurement = bool(measurements)
@@ -233,88 +242,120 @@ def render_assistant_chat() -> None:
             "`llama3.2:3b` para usar el chat."
         )
 
-    for message in st.session_state.get("assistant_chat", []):
-        if not isinstance(message, dict):
-            continue
-        with st.chat_message(message.get("role", "assistant")):
-            st.markdown(str(message.get("content", "")))
-            message_mode = message.get("mode", "general")
-            if message_mode == "measurement":
-                label = message.get("measurement_label")
-                st.caption(
-                    f"Modo: medición · {label}" if label else "Modo: medición"
-                )
-            else:
-                st.caption("Modo: general")
-            if message.get("sources"):
-                st.caption("Fuentes: " + ", ".join(message["sources"]))
+    st.markdown(
+        f"""
+        <style>
+        div.st-key-assistant_chat_messages {{
+            max-height: {CHAT_MESSAGES_MAX_HEIGHT}px;
+            overflow-y: auto;
+        }}
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+    chat_area = st.container(key="assistant_chat_messages", border=False)
+    with chat_area:
+        messages = st.session_state.get("assistant_chat", [])
+        pending = st.session_state.get("assistant_chat_pending")
+        if not messages and not isinstance(pending, dict):
+            st.caption("Todavía no hay mensajes. Hacé una pregunta abajo.")
 
-    pending = st.session_state.get("assistant_chat_pending")
-    if isinstance(pending, dict):
-        pending_mode = pending.get("mode", "general")
-        pending_measurement_id = pending.get("measurement_id")
-        pending_measurement_label = pending.get("measurement_label")
-        pending_result = next(
-            (
-                result
-                for _, identifier, result in measurements
-                if identifier == pending_measurement_id
-            ),
-            None,
-        )
-        history = _chat_history(pending_mode, pending_measurement_id)
-        if (
-            history
-            and history[-1].get("role") == "user"
-            and history[-1].get("content") == pending.get("question")
-        ):
-            history = history[:-1]
+        for index, message in enumerate(messages):
+            if not isinstance(message, dict):
+                continue
+            message_role = message.get("role", "assistant")
+            content = str(message.get("content", ""))
+            with st.chat_message(message_role):
+                st.markdown(content)
+                meta_col, copy_col = st.columns([8, 1])
+                with meta_col:
+                    message_mode = message.get("mode", "general")
+                    if message_mode == "measurement":
+                        label = message.get("measurement_label")
+                        st.caption(
+                            f"Modo: medición · {label}"
+                            if label
+                            else "Modo: medición"
+                        )
+                    else:
+                        st.caption("Modo: general")
+                    if message.get("sources"):
+                        st.caption("Fuentes: " + ", ".join(message["sources"]))
+                if message_role == "assistant":
+                    with copy_col:
+                        copy_button(
+                            content,
+                            icon="st",
+                            tooltip="Copiar respuesta",
+                            copied_label="Copiado",
+                            key=f"assistant_chat_copy_{index}",
+                        )
 
-        with st.chat_message("assistant"):
-            with st.spinner("Consultando el modelo local..."):
-                try:
-                    pending_context = (
-                        build_report_context(pending_result)
-                        if pending_mode == "measurement"
-                        and isinstance(pending_result, dict)
-                        else None
-                    )
-                    question = str(pending.get("question", ""))
-                    answer = generate_chat_response(
-                        pending_context,
-                        question,
-                        history=history,
-                        mode=pending_mode,
-                    )
-                    sources = (
-                        knowledge_sources(retrieve_knowledge(question, top_k=4))
-                        if pending_mode == "general"
-                        else ()
-                    )
-                    _append_chat_message(
-                        "assistant",
-                        answer,
-                        pending_mode,
-                        measurement_id=pending_measurement_id,
-                        measurement_label=pending_measurement_label,
-                        sources=sources,
-                    )
-                    st.markdown(answer)
-                    if sources:
-                        st.caption("Fuentes: " + ", ".join(sources))
-                except Exception as exc:  # noqa: BLE001
-                    error_text = f"No se pudo consultar el modelo local: {exc}"
-                    _append_chat_message(
-                        "assistant",
-                        error_text,
-                        pending_mode,
-                        measurement_id=pending_measurement_id,
-                        measurement_label=pending_measurement_label,
-                    )
-                    st.error(error_text)
+        if isinstance(pending, dict):
+            pending_mode = pending.get("mode", "general")
+            pending_measurement_id = pending.get("measurement_id")
+            pending_measurement_label = pending.get("measurement_label")
+            pending_result = next(
+                (
+                    result
+                    for _, identifier, result in measurements
+                    if identifier == pending_measurement_id
+                ),
+                None,
+            )
+            history = _chat_history(pending_mode, pending_measurement_id)
+            if (
+                history
+                and history[-1].get("role") == "user"
+                and history[-1].get("content") == pending.get("question")
+            ):
+                history = history[:-1]
 
-        st.session_state["assistant_chat_pending"] = None
-        st.rerun()
+            with st.chat_message("assistant"):
+                with st.spinner("Consultando el modelo local..."):
+                    try:
+                        pending_context = (
+                            build_report_context(pending_result)
+                            if pending_mode == "measurement"
+                            and isinstance(pending_result, dict)
+                            else None
+                        )
+                        question = str(pending.get("question", ""))
+                        answer = generate_chat_response(
+                            pending_context,
+                            question,
+                            history=history,
+                            mode=pending_mode,
+                        )
+                        sources = (
+                            knowledge_sources(retrieve_knowledge(question, top_k=4))
+                            if pending_mode == "general"
+                            else ()
+                        )
+                        _append_chat_message(
+                            "assistant",
+                            answer,
+                            pending_mode,
+                            measurement_id=pending_measurement_id,
+                            measurement_label=pending_measurement_label,
+                            sources=sources,
+                        )
+                        st.markdown(answer)
+                        if sources:
+                            st.caption("Fuentes: " + ", ".join(sources))
+                    except Exception as exc:  # noqa: BLE001
+                        error_text = f"No se pudo consultar el modelo local: {exc}"
+                        _append_chat_message(
+                            "assistant",
+                            error_text,
+                            pending_mode,
+                            measurement_id=pending_measurement_id,
+                            measurement_label=pending_measurement_label,
+                        )
+                        st.error(error_text)
+
+            st.session_state["assistant_chat_pending"] = None
+            st.rerun()
 
     chat_question = st.chat_input(
         "Preguntá sobre física, el agente o la medición...",

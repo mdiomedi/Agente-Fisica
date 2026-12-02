@@ -4,6 +4,8 @@ from unittest.mock import patch
 
 from src.report_contract import build_report_context
 from src.report_generator import (
+    _filter_chat_history,
+    _format_context_for_chat,
     build_report_prompt,
     generate_chat_response,
     generate_report,
@@ -205,6 +207,8 @@ class ReportGeneratorTests(unittest.TestCase):
         self.assertIn("omega > 0", system_prompt)
         self.assertIn("sentido antihorario", system_prompt)
         self.assertIn("posiciones x(t) o y(t)", system_prompt)
+        self.assertIn("El historial puede contener respuestas incorrectas", system_prompt)
+        self.assertIn("los datos actuales tienen prioridad", system_prompt)
         self.assertNotIn("video_path", user_prompt)
         self.assertNotIn("dashboard_path", user_prompt)
         self.assertNotIn("data/output", user_prompt)
@@ -275,6 +279,12 @@ class ReportGeneratorTests(unittest.TestCase):
 
         result = dict(self.result)
         result["force_diagram_path"] = "data/output/dlf_fuerzas_prueba.png"
+        result.update(
+            x_min_filt=0.14,
+            x_max_filt=0.32,
+            y_min_filt=0.04,
+            y_max_filt=0.215,
+        )
         context = build_report_context(result)
 
         urlopen_mock.return_value = Response()
@@ -296,7 +306,51 @@ class ReportGeneratorTests(unittest.TestCase):
             user_prompt,
         )
         self.assertIn("video.mp4: Video anotado", user_prompt)
+        self.assertIn(
+            "Títulos exactos de los paneles del dashboard (movimiento circular):",
+            user_prompt,
+        )
+        self.assertIn("1. Trayectoria en el Plano (x, y)", user_prompt)
+        self.assertIn("8. Posición Vertical y(t) vs. Tiempo", user_prompt)
+        self.assertIn(
+            "9. Componentes de la fuerza resultante (intrínsecas)",
+            user_prompt,
+        )
+        self.assertIn("Radio medio (incertidumbre 1σ)", user_prompt)
+        self.assertIn("Mínimo x filtrado: 0.14 m", user_prompt)
+        self.assertIn("Máximo y filtrado: 0.215 m", user_prompt)
         self.assertNotIn("data/output/", user_prompt)
+
+    def test_free_fall_chat_lists_its_own_dashboard_panels(self):
+        result = {
+            "video_path": "data/videos/caida.mp4",
+            "fps": 30.0,
+            "n_detected": 100,
+            "n_frames": 100,
+            "scale": 650.0,
+            "sigma_scale": 4.77,
+            "y_0": 1.600,
+            "sigma_y_0": 0.000,
+            "v_0": 0.001,
+            "sigma_v_0": 0.004,
+            "g": 9.813,
+            "sigma_g": 0.015,
+            "r_squared": 1.0,
+            "rmse_residuals": 0.0007,
+            "dashboard_path": "data/output/dashboard_caida.png",
+        }
+        context = build_report_context(result, experiment_type="caida_libre")
+        text = _format_context_for_chat(context)
+        self.assertIn(
+            "1. Altura y(t) vs. Tiempo (Pelota Cayendo)",
+            text,
+        )
+        self.assertIn(
+            "4. Trayectoria Espacial en el Plano (x, y)",
+            text,
+        )
+        self.assertNotIn("1. Trayectoria en el Plano (x, y)", text)
+        self.assertIn("no están disponibles en esta medición", text)
 
     @patch("src.report_generator.request.urlopen")
     def test_measurement_chat_handles_empty_artifacts(self, urlopen_mock):
@@ -408,6 +462,118 @@ class ReportGeneratorTests(unittest.TestCase):
         ]
         self.assertIn("Pregunta general", history_contents)
         self.assertNotIn("Pregunta medida", history_contents)
+
+    @patch("src.report_generator.request.urlopen")
+    def test_chat_history_keeps_last_twelve_messages_by_default(self, urlopen_mock):
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def read(self):
+                return json.dumps({
+                    "message": {
+                        "role": "assistant",
+                        "content": "Respuesta general.",
+                    }
+                }).encode("utf-8")
+
+        urlopen_mock.return_value = Response()
+        config = {
+            "base_url": "http://127.0.0.1:11434",
+            "model": "test-model",
+            "timeout_seconds": 5.0,
+            "chat_history_messages": 12,
+            "chat_history_chars": 12000,
+        }
+        history = [
+            {
+                "role": "user" if index % 2 == 0 else "assistant",
+                "content": f"Mensaje {index}",
+                "mode": "general",
+            }
+            for index in range(25)
+        ]
+
+        with patch("src.report_generator.get_ollama_config", return_value=config):
+            generate_chat_response(
+                None,
+                "¿Qué hace el agente?",
+                history=history,
+                mode="general",
+            )
+
+        request_object = urlopen_mock.call_args[0][0]
+        payload = json.loads(request_object.data.decode("utf-8"))
+        history_contents = [
+            message["content"] for message in payload["messages"][1:-1]
+        ]
+        self.assertEqual(
+            history_contents,
+            [f"Mensaje {index}" for index in range(13, 25)],
+        )
+
+    @patch("src.report_generator.request.urlopen")
+    def test_chat_history_respects_char_budget(self, urlopen_mock):
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def read(self):
+                return json.dumps({
+                    "message": {
+                        "role": "assistant",
+                        "content": "Respuesta general.",
+                    }
+                }).encode("utf-8")
+
+        urlopen_mock.return_value = Response()
+        config = {
+            "base_url": "http://127.0.0.1:11434",
+            "model": "test-model",
+            "timeout_seconds": 5.0,
+            "chat_history_messages": 20,
+            "chat_history_chars": 2500,
+        }
+        history = [
+            {
+                "role": "assistant",
+                "content": f"{index:02d} " + ("x" * 1000),
+                "mode": "general",
+            }
+            for index in range(5)
+        ]
+
+        with patch("src.report_generator.get_ollama_config", return_value=config):
+            generate_chat_response(
+                None,
+                "¿Qué hace el agente?",
+                history=history,
+                mode="general",
+            )
+
+        request_object = urlopen_mock.call_args[0][0]
+        payload = json.loads(request_object.data.decode("utf-8"))
+        history_contents = [
+            message["content"] for message in payload["messages"][1:-1]
+        ]
+        self.assertEqual(len(history_contents), 2)
+        self.assertTrue(history_contents[0].startswith("03 "))
+        self.assertTrue(history_contents[1].startswith("04 "))
+
+    def test_chat_history_can_be_disabled(self):
+        history = [
+            {"role": "user", "content": "Pregunta", "mode": "general"}
+        ]
+        self.assertEqual(
+            _filter_chat_history(history, "general", max_messages=0),
+            [],
+        )
 
     def test_deterministic_report_keeps_real_metrics(self):
         report = render_deterministic_report(self.context)
