@@ -133,6 +133,20 @@ El movimiento horizontal se asume nulo (\(x \approx \text{cte}\)), lo que permit
 \boxed{a_y=-g}
 \]
 
+### 3.4. Análisis de fuerzas en caída libre
+
+> Guía práctica de controles, unidades y métricas: [`GUIA_FUERZAS_Y_DCL.md`](GUIA_FUERZAS_Y_DCL.md).
+
+El módulo `src/dynamics.py` deriva las magnitudes dinámicas de la cinemática medida:
+
+- **Resultante:** \(\vec F_{\text{neta}} = m\,\vec a_{\text{exp}}\), donde \(a_{\text{exp}} = g_{\text{exp}}\) proviene del ajuste MRUV. Si no se carga la masa, se reporta la aceleración en **N/kg**; nunca se inventa un valor en newtons.
+- **Peso:** \(\vec F_p = -m\,g_{\text{ref}}\,\hat y\), con \(g_{\text{ref}} = 9.80665\ \text{m/s}^2\) por defecto (o el valor cargado en el frontend).
+- **Restricción:** cero, porque no hay contacto durante el vuelo.
+- **Arrastre (inferido):** con el modelo de contacto `aire`, \(\vec F_d = m\,(g_{\text{ref}}-g_{\text{exp}})\,\hat y\). Es una inferencia del modelo, no una medición directa. El modelo `generico` no reporta arrastre.
+- **Incertezas:** se propagan las de la masa, \(g_{\text{ref}}\) y \(g_{\text{exp}}\).
+
+La gravedad ajustada también se contrasta con \(g_{\text{ref}}\) mediante z-score y discrepancia porcentual, igual que en la cinemática pura.
+
 ---
 
 ## 4. Escenario B — Movimiento circular (MCU / MCUV)
@@ -291,6 +305,36 @@ Se reporta \(R^2\), RMSE de residuos y la matriz de covarianza, que permite eval
 \boxed{\theta(t)=\theta_0+\omega_0 t+\frac{1}{2}\alpha t^2\ \text{(MCUV)}}
 \]
 
+### 4.10. Análisis dinámico y diagrama de cuerpo libre
+
+> La referencia de parámetros de los pipelines está en [`API_PIPELINE.md`](API_PIPELINE.md).
+
+Se soportan dos variantes: `circular_horizontal` y `circular_vertical`.
+
+**Resultante y peso**
+
+\[
+\boxed{\vec F_{\text{neta}} = m(a_n\hat u_n + a_t\hat u_t)}
+\qquad
+\boxed{\vec F_p = -m g_{\text{ref}}\hat y}
+\]
+
+- \(a_n\) y \(a_t\) son las aceleraciones medidas/filtradas; con masa se reportan en N, sin masa en **N/kg**.
+- En plano horizontal el peso se balancea con la normal de la superficie y no aporta componentes radiales/tangenciales.
+- En plano vertical el peso se descompone en la base móvil: \(F_{p,n}=m g\sin\theta\), \(F_{p,t}=-m g\cos\theta\).
+
+**Modelos de contacto (fuerzas individuales inferidas)**
+
+| Modelo | Magnitudes inferidas |
+| :--- | :--- |
+| `hilo` | Tensión requerida \(T = |\vec F_{\text{neta}}-\vec F_p|\). |
+| `superficie` | Normal de contacto y fricción requerida; si se carga \(\mu\), también \(F_{\max}=\mu N\) y el margen \(F_{\max}-F_{\text{req}}\). |
+| `generico` | Solo restricción requerida, sin interpretación física adicional. |
+
+Todas las fuerzas individuales se rotulan como **inferidas**: se deducen del modelo de contacto y de la aceleración medida, no son mediciones directas. La resultante, en cambio, proviene directamente de la cinemática observada.
+
+El generador `plot_force_diagram()` produce un **PNG separado** del diagrama de cuerpo libre con resultante (violeta), peso (negro), restricción/contacto (naranja) y, si corresponde, fricción/arrastre inferidos.
+
 ---
 
 ## 5. Validación contra mediciones humanas (Tracker — Línea II)
@@ -352,6 +396,8 @@ Se grafican \(\Delta q(t)=q_{\text{agente}}(t)-q_{\text{tracker}}(t)\) en funci�
   5. Aceleraciones \(a_n\) (derivada vs. \(\omega^2 R\)).
   6. Residuos del contraste Agente vs. Tracker.
 - **Para caída libre:** dashboard de 4 paneles (altura \(y(t)\), velocidad \(v_y(t)\), aceleración \(a_y(t)\) cruda/filtrada vs. \(-g\), trayectoria espacial).
+- **Diagrama de cuerpo libre (PNG independiente):** generado por `src/visualizer.py` con las fuerzas resultante, peso y las inferidas según el modelo de contacto; se descarga desde el frontend y se incluye como artefacto `force_diagram_path`.
+- **Video anotado con capa dinámica:** además de velocidad y aceleración, muestra resultante (violeta), peso (negro) y contacto/arrastre inferidos (naranja/turquesa). La escala de estas flechas se controla con `vector_scale_f`; `0` las desactiva.
 
 ---
 
@@ -363,6 +409,10 @@ Se grafican \(\Delta q(t)=q_{\text{agente}}(t)-q_{\text{tracker}}(t)\) en funci�
 - **Pérdida de tracking** por sombras, reflejos o baja iluminación.
 - **Ruido amplificado por derivación:** mitigado con Savitzky-Golay, pero residual en la aceleración.
 - **Aproximación puntual:** el objeto se trata como punto material; la rotación propia del cuerpo no se considera.
+- **Fuerzas individuales inferidas:** tensión, normal, fricción y arrastre se deducen del modelo de contacto elegido; no se miden con sensor. Un modelo incorrecto produce una inferencia incorrecta aunque la resultante sea correcta.
+- **Masa opcional:** sin masa las fuerzas se informan en N/kg. No se inventa un valor de masa para expresarlas en newtons.
+- **Fricción:** el modelo Coulomb \(F_{\max}=\mu N\) es estático y no distingue entre fricción estática y cinética; el margen reportado es una predicción del modelo.
+- **Arrastre en caída libre:** se calcula como diferencia entre \(g_{\text{ref}}\) y \(g_{\text{exp}}\); no identifica un modelo de rezamiento (lineal/cuadrático) ni propiedades del fluido.
 
 ---
 
@@ -373,13 +423,15 @@ Se grafican \(\Delta q(t)=q_{\text{agente}}(t)-q_{\text{tracker}}(t)\) en funci�
 - Frontend web (Streamlit) y scripts CLI operativos; demos sintéticas con validación analítica.
 - Contraste físico \(a_n\) derivada vs. \(\omega^2 R\) y validación vs. Tracker (RMSE, MAE, z-score).
 - Chequeo de perspectiva y propagación de incertezas.
+- Análisis de fuerzas para circular y caída libre: resultante desde la aceleración, peso, modelos de contacto, \(\mu\) opcional, unidades N/kg sin masa e incertezas propagadas.
+- Diagrama de cuerpo libre en PNG y video anotado con capa dinámica; integración en frontend, informe y chat.
+- Demos sintéticas de circular y caída libre con validación analítica; tests unitarios de dinámica, visualización, contrato de informe y pipelines.
 
 **Pendiente para completar el cuatrimestre:**
 - Procesamiento de videos reales filmados por Línea II (Grupo 12) y ajuste fino de parámetros HSV por iluminación.
 - Validación cuantitativa final contra archivos Tracker reales (métricas y residuos definitivos).
 - Sección formal de limitaciones con datos experimentales reales.
 - Preparación de la presentación conjunta y defensa.
-- Fuerzas y DCL si llegamos
 
 ---
 

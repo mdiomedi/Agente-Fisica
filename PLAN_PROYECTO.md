@@ -11,6 +11,8 @@
 - **Ayudante Docente**: Cris.
 - **Plataforma de Ejecución**: Google Colab con GPU (CUDA) y scripts locales en Python.
 
+> **Estado actual (rama `feature/implementacion-fuerzas`)**: además del pipeline cinemático original, la rama incorpora análisis de fuerzas para movimiento circular y caída libre, diagrama de cuerpo libre en PNG, capa dinámica en el video anotado, integración en frontend/informe/chat, demos sintéticas y tests. El detalle por fase está en [`docs/ESTADO_RAMA.md`](docs/ESTADO_RAMA.md) y la física en [`docs/FUNCIONALIDADES_FISICAS.md`](docs/FUNCIONALIDADES_FISICAS.md).
+
 ---
 
 ### PRINCIPIO METODOLÓGICO: SIMPLICIDAD Y TRANSPARENCIA ("ANTI-CHOCLO")

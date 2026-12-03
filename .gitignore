@@ -59,3 +59,8 @@ data/videos/*
 !data/videos/uploads/
 data/videos/uploads/*
 !data/videos/uploads/.gitkeep
+
+# Carpetas de informacion para Copilot/Claude/ETC
+
+DocumentacionAvance/*
+ResultadosTest/*

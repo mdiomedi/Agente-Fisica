@@ -9,6 +9,8 @@
 - **Docente / Ayudante a cargo**: **Cris**
 - **Plataforma de Ejecución**: Python 3.10+ / Entorno virtual `uv` / Google Colab con aceleración GPU (CUDA).
 
+> **Nota**: Este documento es un registro histórico al 10-10. Para el estado actual de la rama con análisis de fuerzas, DCL, frontend y tests, ver [`docs/ESTADO_RAMA.md`](docs/ESTADO_RAMA.md).
+
 ---
 
 ### 1. ALCANCE Y PRINCIPIOS METODOLÓGICOS DEL PROYECTO
@@ -102,7 +104,7 @@ Agente-Fisica/
   - Ajustes de $\theta(t)$ para MCU ($\theta(t) = \theta_0 + \omega t$) y MCUV ($\theta(t) = \theta_0 + \omega_0 t + \frac{1}{2}\alpha t^2$).
 
 #### 3.4. Renderizado Visual y Telemetría (`src/visualizer.py`)
-- Dashboards de alta resolución guardados en PNG (4 paneles para 1D/2D; 6 paneles para circular).
+- Dashboards de alta resolución guardados en PNG (4 paneles para 1D/2D; 8 paneles para circular).
 - Renderizadores de video con overlay cinemático:
   - Estela continua de la trayectoria.
   - Marcado del centro de rotación y circunferencia teórica.
@@ -178,7 +180,7 @@ Ambos pipelines fueron probados y validados de punta a punta con datos sintétic
 | **H2: Calibración y Tracking** | **COMPLETO ✓** | Módulos `calibration.py` y `tracking.py` (HSV + YOLO) validados. |
 | **H3: Motor Cinemático y Filtrado** | **COMPLETO ✓** | Savitzky-Golay, polares, versores intrínsecos y contraste $a_n$ vs $\omega^2 R$ validados. |
 | **H4: Validación vs Tracker (Línea II)** | **EN ESPERA** | El módulo `tracker_comparison.py` está listo; a la espera de los archivos `.txt` / `.csv` filmados por el Grupo 12. |
-| **H5: Visualización y Dashboard** | **COMPLETO ✓** | Módulo `visualizer.py` genera paneles de 4 y 6 gráficos y videos anotados con vectores. |
+| **H5: Visualización y Dashboard** | **COMPLETO ✓** | Módulo `visualizer.py` genera paneles de 4 y 8 gráficos y videos anotados con vectores. |
 | **H6: Informe y Defensa Final** | **EN PROGRESO** | Documentación de avances al 10-10 completada; pendiente incorporar videos reales del laboratorio. |
 
 ---

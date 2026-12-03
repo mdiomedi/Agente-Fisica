@@ -11,4 +11,3 @@ gatherUsageStats = false
 
 [server]
 maxUploadSize = 1024
-

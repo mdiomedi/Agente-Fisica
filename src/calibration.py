@@ -124,7 +124,7 @@ def calibrate_scale_interactive(
                 if len(points) == 2:
                     break
                 else:
-                    print("⚠️ Por favor marca los 2 puntos antes de confirmar.")
+                    print("[ADVERTENCIA] Por favor marca los 2 puntos antes de confirmar.")
             elif key == ord("r"):
                 points.clear()
             elif key in [27, ord("q")]:  # Esc o q
@@ -172,9 +172,9 @@ def calibrate_scale_interactive(
         real_uncertainty_meters=real_uncertainty_meters,
     )
 
-    print(f"✓ Puntos seleccionados: P1={p1}, P2={p2}")
-    print(f"✓ Distancia medida: {pixel_distance:.2f} px")
-    print(f"✓ Escala calculada: S = ({scale:.2f} ± {sigma_scale:.2f}) px/m")
+    print(f"[OK] Puntos seleccionados: P1={p1}, P2={p2}")
+    print(f"[OK] Distancia medida: {pixel_distance:.2f} px")
+    print(f"[OK] Escala calculada: S = ({scale:.2f} ± {sigma_scale:.2f}) px/m")
 
     return float(scale), float(sigma_scale), float(pixel_distance)
 
