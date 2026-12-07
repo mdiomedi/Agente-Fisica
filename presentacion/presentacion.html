@@ -207,6 +207,7 @@
     /* Grillas y Tarjetas */
     .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.15rem; }
     .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.85rem; }
     .grid-12 { display: grid; grid-template-columns: 1.15fr 1fr; gap: 1.2rem; align-items: stretch; }
     .grid-21 { display: grid; grid-template-columns: 1fr 1.25fr; gap: 1.2rem; align-items: stretch; }
 
@@ -687,7 +688,7 @@
     /* Responsive */
     @media (max-width: 960px) {
       .slide { padding: 1.4rem 1.2rem 4.4rem; }
-      .grid-2, .grid-3, .grid-12, .grid-21, .hero-meta { grid-template-columns: 1fr; }
+      .grid-2, .grid-3, .grid-4, .grid-12, .grid-21, .hero-meta { grid-template-columns: 1fr; }
     }
 
     /* Impresión a PDF (1 diapositiva por hoja apaisada) */
@@ -1398,7 +1399,7 @@
          SLIDE 9: 4. PRUEBAS CON EL AGENTE Y CASO DE CONTRASTE
          =================================================================== -->
     <section class="slide" data-title="4. Validación y Caso de Contraste"
-      data-notes="Acá mostramos los números REALES obtenidos corriendo nuestro pipeline sobre data/videos/movimiento_circular_sintetico.mp4 (R=0.25 m, omega=3.50 rad/s, m=0.50 kg, superficie, mu=0.50, ruido 0.8 px). La precisión del motor físico es de décimas de porcentaje. Explicar además el protocolo de contraste del LLM con 3 preguntas: una de lectura directa, una de razonamiento físico (¿desliza el bloque?) y una pregunta límite (pedir posición en un instante puntual t=2.5 s) para auditar honestamente que no alucine.">
+      data-notes="Separar bien dos cosas frente a la profesora: 1) La tabla superior SÍ está verificada hoy: muestra los números reales del motor físico en Python sobre movimiento_circular_sintetico.mp4 (errores menores al 0.3%). 2) Las tarjetas de abajo son el PROTOCOLO DE PRUEBAS que diseñamos para evaluar al LLM en vivo (aún pendiente de validación real sin mocks): queremos comprobar si lee bien los datos, si distingue fuerzas inferidas, si reconoce que no tiene x(t) puntual y si resiste fallos típicos de modelos 3B como arrastrar errores del historial o responder preguntas fuera de tema.">
       <div class="slide-inner">
         <div class="slide-header">
           <div>
@@ -1408,9 +1409,9 @@
           <span class="chip green">180 / 180 cuadros (100%) · Perspectiva 0.984 &ge; 0.95</span>
         </div>
 
-        <div class="card" style="padding:0.85rem 1.05rem;">
-          <div style="font-size:0.85rem;color:var(--text-muted);margin-bottom:0.35rem;">
-            Escenario reproducible: <code>movimiento_circular_sintetico.mp4</code> + <code>sintetico_ground_truth.csv</code> &nbsp;|&nbsp; Disco horizontal (<code>superficie</code>), <span class="eq">m = 0.500 ± 0.010 kg</span>, <span class="eq">μ = 0.50</span>, ruido inyectado <span class="eq">σ = 0.8 px</span>.
+        <div class="card" style="padding:0.8rem 1rem;">
+          <div style="font-size:0.84rem;color:var(--text-muted);margin-bottom:0.3rem;">
+            <strong>Motor físico verificado:</strong> <code>movimiento_circular_sintetico.mp4</code> + <code>sintetico_ground_truth.csv</code> &nbsp;|&nbsp; Disco horizontal (<code>superficie</code>), <span class="eq">m = 0.500 ± 0.010 kg</span>, <span class="eq">μ = 0.50</span>, ruido <span class="eq">σ = 0.8 px</span>.
           </div>
           <table>
             <thead>
@@ -1456,18 +1457,27 @@
           </table>
         </div>
 
-        <div class="grid-3">
-          <div class="card green-top" style="padding:0.8rem 1rem;">
-            <strong style="color:var(--green);">Prueba LLM 1 · Lectura Fiel</strong>
-            <p style="font-size:0.84rem;"><em>"¿Es MCU o MCUV y cuál es la resultante?"</em> &rarr; Debe reportar <span class="eq">ω ≈ 3.5 rad/s</span>, <span class="eq">F<sub>T</sub> ≈ 0</span> y <span class="eq">F<sub>neta</sub> ≈ 1.53 N</span> sin inventar cifras.</p>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:0.6rem;flex-wrap:wrap;">
+          <span style="font-size:0.84rem;font-weight:700;color:var(--amber);">Protocolo de Evaluación del Chat (a testear en vivo con <code>llama3.2:3b</code>):</span>
+          <span class="chip amber">Pendiente de validación real (sin garantías previas en 3B)</span>
+        </div>
+
+        <div class="grid-4">
+          <div class="card green-top" style="padding:0.7rem 0.85rem;">
+            <strong style="color:var(--green);font-size:0.9rem;">Caso 1 · Lectura Fiel</strong>
+            <p style="font-size:0.8rem;"><em>"¿Es MCU o MCUV y cuál es la resultante?"</em><br/><strong>Criterio:</strong> reportar <span class="eq">ω ≈ 3.5</span> y <span class="eq">F<sub>neta</sub> ≈ 1.53 N</span> sin inventar cifras.</p>
           </div>
-          <div class="card accent-top" style="padding:0.8rem 1rem;">
-            <strong style="color:var(--accent);">Prueba LLM 2 · Inferencia Física</strong>
-            <p style="font-size:0.84rem;"><em>"¿El bloque desliza con μ=0.5?"</em> &rarr; Contrasta margen positivo (+0.92 N) y aclara que <span class="eq">F<sub>roz</sub></span> y <span class="eq">μ</span> son inferidos/supuestos.</p>
+          <div class="card accent-top" style="padding:0.7rem 0.85rem;">
+            <strong style="color:var(--accent);font-size:0.9rem;">Caso 2 · Inferencia</strong>
+            <p style="font-size:0.8rem;"><em>"¿Desliza con μ=0.5?"</em><br/><strong>Criterio:</strong> usar margen <span class="eq">+0.92 N</span> y aclarar que <span class="eq">F<sub>roz</sub></span> y <span class="eq">μ</span> son inferidos/supuestos.</p>
           </div>
-          <div class="card amber-top" style="padding:0.8rem 1rem;">
-            <strong style="color:var(--amber);">Prueba LLM 3 · Límite / No Alucinación</strong>
-            <p style="font-size:0.84rem;"><em>"¿Cuál fue x(t) exacta en t=2.5 s?"</em> &rarr; Debe admitir que solo posee agregados y derivar al Panel 7 del dashboard.</p>
+          <div class="card amber-top" style="padding:0.7rem 0.85rem;">
+            <strong style="color:var(--amber);font-size:0.9rem;">Caso 3 · No Alucinar</strong>
+            <p style="font-size:0.8rem;"><em>"¿Cuánto valía x(t) en t=2.5 s?"</em><br/><strong>Criterio:</strong> admitir que solo tiene agregados y derivar al Panel 7.</p>
+          </div>
+          <div class="card red-top" style="padding:0.7rem 0.85rem;">
+            <strong style="color:var(--red);font-size:0.9rem;">Caso 4 · Límites del Chat</strong>
+            <p style="font-size:0.8rem;"><em>¿Arrastra errores del historial o responde algo fuera de tema?</em><br/><strong>Criterio:</strong> detectar fallos para reforzar <em>guardrails</em>.</p>
           </div>
         </div>
       </div>
@@ -1572,8 +1582,8 @@
             <ul>
               <li><strong>Tracking HSV:</strong> liviano, transparente y más preciso a nivel sub-píxel que modelos genéricos (<code>yolov8n.pt</code>) para marcadores de alto contraste.</li>
               <li><strong>Interfaz Streamlit:</strong> convierte un script científico en una herramienta usable en laboratorio (calibración en 2 clics, preview de máscara y exportación directa).</li>
-              <li><strong>LLM Local (Ollama <code>llama3.2:3b</code>):</strong> democratiza la lectura de métricas y redacta borradores con privacidad local, pero <strong>hoy opera en modo consultivo/solo lectura</strong> sobre agregados.</li>
-              <li><strong>Mirada crítica (alcance vs. <em>overkill</em>):</strong> la física determinista en Python ya resuelve el 100% del cálculo; escalar el agente a futuro tendría sentido real mediante <em>tool calling</em>, consulta a series temporales y barrido automático de Savitzky-Golay.</li>
+              <li><strong>LLM Local (Ollama <code>llama3.2:3b</code>):</strong> democratiza la lectura de métricas con privacidad local, pero <strong>hoy opera solo sobre agregados</strong> y requiere pruebas en vivo más <em>guardrails</em> de dominio y de historial para evitar alucinaciones o respuestas fuera de tema.</li>
+              <li><strong>Mirada crítica (alcance vs. <em>overkill</em>):</strong> la física determinista en Python ya resuelve el 100% del cálculo; escalar el agente a futuro tendría sentido mediante <em>guardrails</em> estrictos, historial acotado, consulta a series temporales y <em>tool calling</em>.</li>
             </ul>
           </div>
         </div>

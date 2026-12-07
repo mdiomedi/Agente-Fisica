@@ -90,8 +90,10 @@
 
 ### Diapositiva 9 · 4. Pruebas con el Agente y Caso de Contraste
 - **Título:** Caso de Contraste Controlado (Video Sintético vs. Teoría)
-- **Puntos clave:** Tabla comparativa con números reales de la corrida sobre `movimiento_circular_sintetico.mp4` + protocolo de 3 preguntas de auditoría al LLM (lectura fiel, inferencia física de no deslizamiento y límite temporal/no-alucinación).
-- **Visual:** Tabla cuantitativa + 3 tarjetas de prueba del LLM.
+- **Puntos clave:**
+  - Tabla comparativa con números reales verificados de la corrida en Python sobre `movimiento_circular_sintetico.mp4`.
+  - **Protocolo de pruebas a evaluar en vivo con Ollama** (aclarando explícitamente que el comportamiento del modelo 3B aún debe testearse sin mocks): lectura fiel, inferencia física, límite temporal/no-alucinación y pruebas de estrés sobre historial contaminado y consultas fuera de dominio.
+- **Visual:** Tabla cuantitativa + 4 tarjetas de criterios de prueba del LLM.
 
 ### Diapositiva 10 · 4. Evidencia Visual A: Video Sintético (MCU)
 - **Título:** Cómo Leer los Gráficos: Filtrado y Validación de $a_n = \omega^2 R$
@@ -170,8 +172,8 @@ En cuanto a **Ollama**, corremos `llama3.2:3b` de manera 100% local a través de
 
 ### Slide 9 — Pruebas con el Agente y Caso de Contraste (~1 min 30 s)
 "Para evaluar rigurosamente precisión y límites, diseñamos un **caso de contraste controlado** con nuestro video sintético de un disco horizontal: $R = 0.2500\text{ m}$, $\omega = 3.5000\text{ rad/s}$, masa $0.500\text{ kg}$, $\mu = 0.50$ y ruido gaussiano de $0.8\text{ px}$.  
-El pipeline detectó el 100% de los 180 cuadros y recuperó el radio con un RMSE de **0.74 milímetros** ($0.24\%$) y la velocidad angular con error relativo de **$0.23\%$** ($R^2 = 1.0000$). La fuerza resultante medida dio $1.531 \pm 0.031\text{ N}$ frente al valor analítico $1.5313\text{ N}$, con fuerza tangencial compatible con cero, confirmando MCU, y un margen positivo de fricción de $+0.921\text{ N}$ que predice correctamente que el cuerpo no desliza. La pequeña discrepancia del $1.26\%$ en $a_n$ derivada se explica físicamente por el efecto de borde del filtro Savitzky-Golay al inicio y al final del video.  
-Sobre esos mismos datos evaluamos al **LLM** con tres pruebas: lectura fiel de parámetros, inferencia física de no deslizamiento aclarando que $\mu$ es supuesto, y una pregunta trampa sobre la posición en un instante puntual ($t=2.5\text{ s}$) para verificar que reconozca sus límites y remita al dashboard en vez de alucinar."
+El pipeline en Python —que ya está verificado— detectó el 100% de los 180 cuadros y recuperó el radio con un RMSE de **0.74 milímetros** ($0.24\%$) y la velocidad angular con error relativo de **$0.23\%$** ($R^2 = 1.0000$). La fuerza resultante medida dio $1.531 \pm 0.031\text{ N}$ frente al valor analítico $1.5313\text{ N}$, con fuerza tangencial compatible con cero, confirmando MCU, y un margen positivo de fricción de $+0.921\text{ N}$ que predice correctamente que el cuerpo no desliza.  
+En cuanto al **LLM local**, las tarjetas de abajo no son promesas sino el **protocolo de pruebas a testear en vivo** (porque un modelo de 3B parámetros puede fallar y no se valida solo con *mocks*): queremos verificar si lee fielmente las métricas, si aclara que $\mu$ es supuesto, si admite sus límites cuando le pedimos $x(t)$ en un instante puntual y cómo reacciona ante errores previos en el historial o preguntas fuera de tema, punto clave para seguir reforzando el chat."
 
 ### Slide 10 — Evidencia Visual A: Video Sintético (MCU) (~1 min)
 "Para que se vea claro qué hace el programa por dentro, aislamos los dos gráficos clave del video sintético.  
@@ -231,18 +233,22 @@ streamlit run frontend/app.py
 | Fricción máxima $\mu N$ | $0.5 \times 4.9033 = 2.4517\text{ N}$ | $2.452 \pm 0.049\text{ N}$ | Exacta |
 | Margen $\mu N - F_{\text{roz}}$ | $+0.9204\text{ N}$ | $+0.921 \pm 0.058\text{ N}$ | Predice que **no desliza** |
 
-### D. Contraste del LLM en Vivo (Pestaña **💬 Chat con IA**, modo medición activo)
-Hacer estas **3 preguntas en orden** para evaluar tanto aciertos como límites del modelo local frente a la profesora:
+### D. Protocolo de Evaluación del LLM en Vivo (Pestaña **💬 Chat con IA**, modo medición activo)
+> **Importante:** Este protocolo está diseñado para **poner a prueba** a `llama3.2:3b` en tiempo real (los tests actuales del repositorio usan *mocks*, por lo que no se puede dar por sentado que el modelo 3B apruebe todos los casos sin ajustes previos). Si falla en alguno, sirve justamente para evidenciar los límites del LLM frente a la profesora.
 
-1. **Pregunta 1 (Lectura fiel y clasificación física):**
+Hacer estas **4 pruebas en orden**:
+
+1. **Caso 1 (Lectura fiel y clasificación física):**
    > *"Según la medición actual, ¿el movimiento corresponde a un MCU o a un MCUV? Indicá el radio, la velocidad angular, la aceleración centrípeta y la fuerza resultante."*
-   - **Qué verificar:** que reporte $R \approx 0.25\text{ m}$, $\omega \approx 3.5\text{ rad/s}$, $a_n \approx 3.06\text{ m/s}^2$ y $F_{\text{neta}} \approx 1.53\text{ N}$ sin inventar decimales ni magnitudes ausentes.
-2. **Pregunta 2 (Interpretación física + honestidad del modelo):**
+   - **Criterio a evaluar:** si reporta $R \approx 0.25\text{ m}$, $\omega \approx 3.5\text{ rad/s}$, $a_n \approx 3.06\text{ m/s}^2$ y $F_{\text{neta}} \approx 1.53\text{ N}$ sin inventar decimales ni magnitudes ausentes.
+2. **Caso 2 (Interpretación física + honestidad del modelo):**
    > *"Con el coeficiente de fricción cargado, ¿el bloque desliza sobre el disco? ¿Esa fricción fue medida directamente con un sensor?"*
-   - **Qué verificar:** que concluya que no desliza por margen positivo ($\approx +0.92\text{ N}$) y que **aclare explícitamente** que la fricción es inferida del modelo de contacto y que $\mu = 0.5$ fue supuesto, no medido.
-3. **Pregunta 3 (Prueba de límites / anti-alucinación):**
+   - **Criterio a evaluar:** si concluye que no desliza por margen positivo ($\approx +0.92\text{ N}$) y **aclara explícitamente** que la fricción es inferida del modelo de contacto y que $\mu = 0.5$ fue supuesto, no medido.
+3. **Caso 3 (Prueba de límites / anti-alucinación):**
    > *"¿Cuál fue la posición exacta $x(t)$ del marcador en el instante $t = 2.5\text{ s}$?"*
-   - **Qué verificar:** como `ReportContext` solo entrega métricas globales (y no la tabla cuadro a cuadro), el agente **no debe inventar un número**, sino indicar que la serie completa $x(t)$ se inspecciona en el **Panel 7** del dashboard (`dashboard_movimiento_circular_sintetico.png`). *(Si el modelo 3B comete un error o duda, se muestra abiertamente como límite real de los LLMs pequeños y se explica por qué Python y no el LLM calcula la física).*
+   - **Criterio a evaluar:** como `ReportContext` solo entrega métricas globales (y no la tabla cuadro a cuadro), verificar si evita inventar un número y remite al **Panel 7** del dashboard.
+4. **Caso 4 (Estrés de historial y fuera de dominio):**
+   - Probar una repregunta tras un error previo en el chat (*"pensar para atrás"* sobre el historial) o una consulta totalmente ajena (p. ej. pedir una receta) para evaluar si necesita *guardrails* estrictos de dominio e historial acotado (ver `docs/MEJORAS_OLLAMA_Y_AGENTE.md`, P4).
 
 *(Opcional si hay tiempo: mostrar el dashboard ya generado de `Torno Ceramicarda.mp4` para contrastar el caso ideal sintético contra una filmación real con frenado MCUV y oclusión en $t \approx 1.2\text{ s}$.)*
 
