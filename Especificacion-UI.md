@@ -30,16 +30,11 @@ La barra lateral agrupa opciones globales que afectan al análisis:
    - Selector de colores predefinidos: rojo, naranja, verde, azul y personalizado.
    - Para el modo personalizado, mostrar controles separados para límites HSV inferiores y superiores.
 
-3. **Escala activa**
-   - Campo para la distancia de referencia en píxeles.
-   - Campo para la longitud real en metros.
-   - Mostrar la escala calculada y su incertidumbre propagada.
-
-4. **Comparación con Tracker**
+3. **Comparación con Tracker**
    - Permitir cargar un archivo `.txt` o `.csv` de referencia.
    - Es una función opcional; su ausencia no debe impedir el análisis.
 
-5. **Ajustes avanzados**
+4. **Ajustes avanzados**
    - Mantener plegados por defecto los ajustes menos frecuentes.
    - Incluir incertidumbres de medición y parámetros del filtro Savitzky–Golay cuando sean aplicables.
 
@@ -52,13 +47,15 @@ En la parte superior del contenido, mostrar una tarjeta destacada con:
 
 ### Navegación principal
 
-Debajo del encabezado, organizar la aplicación en tres secciones:
+Debajo del encabezado, organizar el espacio principal en dos columnas: el área de trabajo, más ancha, y el chat, visible permanentemente a su lado.
+
+El área de trabajo ofrece tres pestañas:
 
 1. **Analizar video real**
 2. **Demo sintética interactiva**
 3. **Guía rápida**
 
-Mantener estas áreas claramente diferenciadas. Los resultados del análisis real y de la demo deben conservar su propio estado.
+Mantener estas áreas claramente diferenciadas. Los resultados del análisis real y de la demo deben conservar su propio estado. El chat permanece visible junto al área de trabajo, tanto al analizar un video como al consultar la demo o la guía; reservarle menos ancho que al análisis para priorizar el video y sus resultados. La acción **Preguntar sobre esta medición** activa el contexto correspondiente en el chat sin cambiar de vista.
 
 ## Pestaña «Analizar video real»
 
@@ -91,8 +88,8 @@ Presentar esta etapa en un panel desplegable, para mantener el flujo compacto. D
 - Interacción sobre la imagen para marcar los dos extremos del patrón de referencia.
 - Indicadores visuales para P1, P2, la distancia medida y el punto que se está seleccionando.
 - Botones para elegir qué punto modificar y reiniciar la selección.
-- Campo para introducir la longitud real del patrón.
-- Métrica visible de escala en `px/m`, con incertidumbre.
+- Opción para ingresar la escala manualmente, con campos para la distancia de referencia en píxeles y la longitud real en metros.
+- Mostrar la escala calculada y su incertidumbre propagada junto a los controles de calibración; indicar que la escala manual prevalece sobre la distancia entre P1 y P2 cuando ambas están disponibles.
 
 Al hacer clic en la imagen, convertir las coordenadas del tamaño mostrado a las coordenadas reales del cuadro antes de guardar el punto.
 
@@ -116,6 +113,7 @@ En modo YOLO, indicar que la vista previa HSV no aplica y explicar que la detecc
 ### Resultados
 
 Reutilizar un único componente de resultados para los videos reales y la demo, cambiando únicamente los datos.
+Incluir una acción **Preguntar sobre esta medición** que active ese resultado como contexto en el panel de chat lateral, sin cambiar de vista.
 
 Primero, mostrar alertas de diagnóstico para la validez de perspectiva y la proporción de cuadros detectados. Distinguir visualmente estados satisfactorios y advertencias.
 
@@ -159,6 +157,15 @@ Usar dos columnas:
 
 - **Cómo usar con un video real:** instrucciones numeradas para cargar, calibrar, comprobar la detección, añadir una referencia opcional y ejecutar.
 - **Qué valida el agente:** resumen de los controles físicos o análisis disponibles en la versión avanzada.
+
+## Panel «Chat con IA»
+
+- Mantener el chat visible junto al área de trabajo, con menos ancho que el análisis para priorizar el video y sus resultados.
+- Permitir consultas generales aunque todavía no haya una medición.
+- Cuando existan resultados, permitir seleccionar una medición como contexto.
+- Desde el botón de resultados, activar el contexto correspondiente sin cambiar de pestaña.
+- Mantener el panel visible al alternar entre análisis de video, demo y guía.
+- Mantener visible el historial y distinguir las respuestas generales de las respuestas basadas en una medición.
 
 ## Apariencia visual
 

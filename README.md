@@ -37,7 +37,7 @@ source .venv/bin/activate
 streamlit run frontend/app.py
 ```
 
-Se abre en `http://localhost:8501`. Desde la barra lateral se ajustan calibración, rango HSV/YOLO, tipo de movimiento (circular horizontal, circular vertical o caída libre), masa opcional, modelo de contacto, \(\mu\), \(g\) de referencia y escala de flechas de fuerza. En el área principal se elige entre **Subir video**, **Demo circular** y **Demo caída libre**. Los resultados muestran métricas cinemáticas y dinámicas (en N o N/kg), el dashboard de gráficos, el diagrama de cuerpo libre en PNG y el video anotado.
+Se abre en `http://localhost:8501`. La barra lateral contiene las opciones del análisis, como rango HSV/YOLO, tipo de movimiento (circular horizontal, circular vertical o caída libre), masa opcional, modelo de contacto, \(\mu\), \(g\) de referencia e incertidumbres de calibración. La calibración de escala está junto al video: se puede marcar el patrón con dos clics o ingresar su longitud en píxeles y su longitud real. El área principal mantiene el **Chat con IA** visible junto al espacio de trabajo, con más ancho reservado para el análisis. Las pestañas permiten alternar entre **Analizar video real**, **Demo sintética interactiva** y **Guía rápida** sin ocultar el chat. Desde los resultados se puede activar en el chat el contexto de la medición seleccionada. Los resultados muestran métricas cinemáticas y dinámicas (en N o N/kg), el dashboard de gráficos, el diagrama de cuerpo libre en PNG y el video anotado.
 
 Verificación rápida:
 

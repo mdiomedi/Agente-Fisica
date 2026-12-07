@@ -55,6 +55,7 @@ DEMO_GROUND_TRUTH = os.path.join(ROOT, "data", "tracker", "sintetico_ground_trut
 DEMO_FREE_FALL_VIDEO = os.path.join(ROOT, "data", "videos", "pelota_cayendo_sintetica.mp4")
 DEMO_FREE_FALL_GROUND_TRUTH = os.path.join(ROOT, "data", "tracker", "caida_libre_ground_truth.csv")
 CHAT_MESSAGES_MAX_HEIGHT = 480
+CHAT_TAB_LABEL = "💬 Chat con IA"
 HAS_YOLO = importlib.util.find_spec("ultralytics") is not None
 
 st.set_page_config(
@@ -67,9 +68,8 @@ st.markdown(
     """
     <style>
     .block-container {
-        max-width: 1560px;
-        padding-top: 2rem;
-        padding-bottom: 2.5rem;
+        max-width: 1680px;
+        padding: 1.75rem clamp(1.25rem, 3vw, 3rem) 2.5rem;
     }
     .hero-card {
         background: linear-gradient(135deg, rgba(56,189,248,.15), rgba(99,102,241,.08) 55%, #111827);
@@ -229,10 +229,12 @@ if "_chat_use_measurement_user_set" not in st.session_state:
     st.session_state["_chat_use_measurement_user_set"] = False
 if "assistant_chat_use_measurement" not in st.session_state:
     st.session_state["assistant_chat_use_measurement"] = False
-if "show_chat_panel" not in st.session_state:
-    st.session_state["show_chat_panel"] = True
-if "_show_chat_panel_saved" not in st.session_state:
-    st.session_state["_show_chat_panel_saved"] = True
+if "_manual_calibration_saved" not in st.session_state:
+    st.session_state["_manual_calibration_saved"] = False
+if "manual_calibration" not in st.session_state:
+    st.session_state["manual_calibration"] = bool(
+        st.session_state["_manual_calibration_saved"]
+    )
 if "active_video_name" not in st.session_state:
     st.session_state["active_video_name"] = None
 if "ui_color_preset" not in st.session_state:
@@ -248,6 +250,7 @@ if "_pending_color_update" in st.session_state:
     st.session_state["hsv_v_hi"] = pending_color["hsv_upper"][2]
     st.session_state["color_pick_info"] = pending_color["info"]
 if st.session_state.pop("_pending_calibration_reset", False):
+    st.session_state["_manual_calibration_saved"] = False
     st.session_state["manual_calibration"] = False
     st.session_state["manual_calib_pixel_dist"] = 240.0
     st.session_state["manual_calib_real_dist"] = 0.10
@@ -305,7 +308,9 @@ def _clear_calibration_points(reset_distance: bool = True) -> None:
 
 
 def _reset_calibration_for_mode_change() -> None:
-    _clear_calibration_points(reset_distance=not st.session_state.get("manual_calibration"))
+    manual_calibration = bool(st.session_state.get("manual_calibration"))
+    st.session_state["_manual_calibration_saved"] = manual_calibration
+    _clear_calibration_points(reset_distance=not manual_calibration)
 
 
 def _render_video_action_bar(
@@ -462,6 +467,12 @@ def _available_measurements() -> list[tuple[str, str, Dict[str, Any]]]:
     return measurements
 
 
+def _open_chat_for_measurement(label: str) -> None:
+    st.session_state["_chat_use_measurement_saved"] = True
+    st.session_state["_chat_use_measurement_user_set"] = True
+    st.session_state["_chat_measurement_label_saved"] = label
+
+
 def _chat_history(
     mode: str,
     measurement_id: Optional[str] = None,
@@ -500,12 +511,6 @@ def _on_chat_use_measurement_change() -> None:
     st.session_state["_chat_use_measurement_user_set"] = True
 
 
-def _on_show_chat_panel_change() -> None:
-    st.session_state["_show_chat_panel_saved"] = bool(
-        st.session_state.get("show_chat_panel", True)
-    )
-
-
 def _append_chat_message(
     role: str,
     content: str,
@@ -535,18 +540,20 @@ def _ollama_status() -> Dict[str, Any]:
 
 def render_assistant_chat() -> None:
     """Muestra un chat general que puede usar la medición procesada."""
-    title_col, clear_col = st.columns([6, 1])
-    with title_col:
-        st.subheader("💬 Asistente de física y del agente")
-        st.caption(
-            "Consultá conceptos de física, el funcionamiento del agente o la "
-            "medición procesada."
-        )
-    with clear_col:
-        if st.button("Limpiar chat", key="assistant_chat_clear", width="stretch"):
-            st.session_state["assistant_chat"] = []
-            st.session_state["assistant_chat_pending"] = None
-            st.rerun()
+    st.subheader("💬 Asistente de física")
+    st.caption(
+        "Consultá conceptos de física, el funcionamiento del agente o la "
+        "medición procesada."
+    )
+    if st.button(
+        "Limpiar chat",
+        key="assistant_chat_clear",
+        icon=":material/delete:",
+        width="stretch",
+    ):
+        st.session_state["assistant_chat"] = []
+        st.session_state["assistant_chat_pending"] = None
+        st.rerun()
 
     measurements = _available_measurements()
     has_measurement = bool(measurements)
@@ -560,7 +567,7 @@ def render_assistant_chat() -> None:
         st.session_state["assistant_chat_use_measurement"] = False
 
     use_measurement = st.toggle(
-        "Usar la medición procesada",
+        "Contexto de medición",
         disabled=not has_measurement,
         key="assistant_chat_use_measurement",
         on_change=_on_chat_use_measurement_change,
@@ -830,6 +837,22 @@ def render_force_results(res: Dict[str, Any]) -> None:
 def render_results(res: Dict[str, Any]) -> None:
     """Muestra resultados cinemáticos y físicos en secciones compactas."""
     st.success("✓ Procesamiento completado con éxito.")
+    measurement_label = next(
+        (
+            label
+            for label, _, result in _available_measurements()
+            if result is res
+        ),
+        None,
+    )
+    if measurement_label:
+        st.button(
+            "💬 Preguntar sobre esta medición",
+            key="ask_about_current_measurement",
+            on_click=_open_chat_for_measurement,
+            args=(measurement_label,),
+            help="Abre el chat con esta medición seleccionada como contexto.",
+        )
     metrics_tab, artifacts_tab, tracker_tab, forces_tab, report_tab = st.tabs(
         ["📊 Métricas", "🎬 Artefactos", "📋 Tracker", "⚖️ Fuerzas", "📝 Informe"],
         on_change="rerun",
@@ -1056,44 +1079,6 @@ with st.sidebar:
     st.caption(f"Familia: **{motion_spec['family']}** · informe: **{motion_spec['experiment_type']}**")
 
     st.divider()
-    st.markdown("#### 📏 Escala activa")
-
-    manual_calibration = st.checkbox(
-        "Ingresar escala manualmente",
-        key="manual_calibration",
-        on_change=_reset_calibration_for_mode_change,
-        help="Activá esta opción si ya conocés la distancia en píxeles y la longitud real.",
-    )
-    if manual_calibration:
-        pixel_dist = st.number_input(
-            "Longitud del patrón (px)",
-            min_value=1.0,
-            value=float(st.session_state.get("calib_pixel_dist", 240.0)),
-            step=1.0,
-            key="manual_calib_pixel_dist",
-        )
-        real_dist = st.number_input(
-            "Longitud real del patrón (m)",
-            min_value=0.001,
-            value=float(st.session_state.get("calib_real_dist", 0.10)),
-            step=0.005,
-            format="%.3f",
-            key="manual_calib_real_dist",
-        )
-        st.session_state["calib_pixel_dist"] = float(pixel_dist)
-        st.session_state["calib_real_dist"] = float(real_dist)
-        st.caption("La escala ingresada manualmente tiene prioridad.")
-    else:
-        pixel_dist = float(st.session_state.get("calib_pixel_dist", 240.0))
-        real_dist = float(st.session_state.get("calib_real_dist", 0.10))
-        if (
-            st.session_state.get("calib_p1") is not None
-            and st.session_state.get("calib_p2") is not None
-        ):
-            st.metric("Patrón medido", f"{pixel_dist:.1f} px", f"{real_dist * 100:.1f} cm")
-        else:
-            st.caption("Calibrá con dos clics sobre el patrón del video.")
-
     with st.expander("🔧 Incertidumbres de calibración", expanded=False):
         pixel_uncert = st.number_input(
             "Incerteza en píxeles (px)",
@@ -1110,17 +1095,6 @@ with st.sidebar:
             format="%.3f",
             key="calibration_real_uncertainty",
         )
-    if manual_calibration or (
-        st.session_state.get("calib_p1") is not None
-        and st.session_state.get("calib_p2") is not None
-    ):
-        scale_est, sigma_scale_est = calculate_scale(
-            pixel_distance=float(pixel_dist),
-            real_distance_meters=float(real_dist),
-            pixel_uncertainty=float(pixel_uncert),
-            real_uncertainty_meters=float(real_uncert),
-        )
-        st.metric("Escala estimada", f"{scale_est:.2f} px/m", f"± {sigma_scale_est:.2f} px/m")
 
     st.divider()
     st.markdown("#### 🎯 Seguimiento")
@@ -1310,25 +1284,12 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-st.session_state["show_chat_panel"] = bool(
-    st.session_state.get("_show_chat_panel_saved", True)
-)
-_, chat_toggle_col = st.columns([4.4, 1.1])
-with chat_toggle_col:
-    show_chat_panel = st.toggle(
-        "💬 Asistente IA",
-        key="show_chat_panel",
-        on_change=_on_show_chat_panel_change,
-        help="Muestra u oculta el chat de física y medición junto al área de trabajo.",
-    )
+if st.session_state.get("main_navigation") == CHAT_TAB_LABEL:
+    st.session_state["main_navigation"] = "🎬 Analizar video real"
 
-if show_chat_panel:
-    workspace_col, chat_col = st.columns([1.65, 1.0], gap="large")
-else:
-    workspace_col = st.container()
-    chat_col = None
+analysis_col, chat_col = st.columns([2, 1], gap="large")
 
-with workspace_col:
+with analysis_col:
     tab_upload, tab_demo, tab_guide = st.tabs(
         [
             "🎬 Analizar video real",
@@ -1336,6 +1297,7 @@ with workspace_col:
             "📖 Guía rápida",
         ],
         on_change="rerun",
+        key="main_navigation",
     )
 
     if tab_upload.open:
@@ -1391,6 +1353,9 @@ with workspace_col:
             st.session_state.get("calib_p1") is not None
             and st.session_state.get("calib_p2") is not None
         )
+        manual_calibration = bool(
+            st.session_state.get("_manual_calibration_saved", False)
+        )
         is_calibrated = manual_calibration or has_calibration_points
         has_results = isinstance(st.session_state.get("pipeline_results"), dict)
         render_stepper(has_video, is_calibrated, has_results)
@@ -1417,11 +1382,53 @@ with workspace_col:
 
             st.markdown("#### 📐 Paso 2 · Calibrar escala y revisar seguimiento")
             with st.expander("Calibración interactiva de escala (2 clics)", expanded=not has_results):
-                st.write(
-                    "1. Deslizá para elegir un cuadro donde el patrón de referencia (ej. el cartel de **10 cm**) esté visible y nítido.\n"
-                    "2. Hacé **click sobre la imagen** para marcar el **extremo A (P1)** y luego el **extremo B (P2)**.\n"
-                    "3. Podés alternar qué extremo mover con los botones o reiniciar la selección."
+                manual_calibration = st.checkbox(
+                    "Ingresar escala manualmente",
+                    key="manual_calibration",
+                    on_change=_reset_calibration_for_mode_change,
+                    help="Activá esta opción si ya conocés la distancia en píxeles y la longitud real.",
                 )
+                if manual_calibration:
+                    manual_px_col, manual_real_col = st.columns(2)
+                    with manual_px_col:
+                        pixel_dist = st.number_input(
+                            "Longitud del patrón (px)",
+                            min_value=1.0,
+                            value=float(st.session_state.get("calib_pixel_dist", 240.0)),
+                            step=1.0,
+                            key="manual_calib_pixel_dist",
+                        )
+                    with manual_real_col:
+                        real_dist = st.number_input(
+                            "Longitud real del patrón (m)",
+                            min_value=0.001,
+                            value=float(st.session_state.get("calib_real_dist", 0.10)),
+                            step=0.005,
+                            format="%.3f",
+                            key="manual_calib_real_dist",
+                        )
+                    st.session_state["calib_pixel_dist"] = float(pixel_dist)
+                    st.session_state["calib_real_dist"] = float(real_dist)
+                    scale_est, sigma_scale_est = calculate_scale(
+                        pixel_distance=float(pixel_dist),
+                        real_distance_meters=float(real_dist),
+                        pixel_uncertainty=float(pixel_uncert),
+                        real_uncertainty_meters=float(real_uncert),
+                    )
+                    st.metric(
+                        "Escala manual estimada",
+                        f"{scale_est:.2f} px/m",
+                        f"± {sigma_scale_est:.2f} px/m",
+                    )
+                    st.caption(
+                        "La escala ingresada tiene prioridad sobre la distancia entre P1 y P2."
+                    )
+                else:
+                    st.write(
+                        "1. Deslizá para elegir un cuadro donde el patrón de referencia (ej. el cartel de **10 cm**) esté visible y nítido.\n"
+                        "2. Hacé **click sobre la imagen** para marcar el **extremo A (P1)** y luego el **extremo B (P2)**.\n"
+                        "3. Podés alternar qué extremo mover con los botones o reiniciar la selección."
+                    )
 
                 max_frame = max(0, total_frames - 1)
                 if "calib_frame_slider" in st.session_state:
@@ -1436,6 +1443,7 @@ with workspace_col:
                         help="Retroceder 10 cuadros",
                         key="frame_minus_10",
                         width="stretch",
+                        disabled=max_frame == 0,
                         on_click=_move_calibration_frame,
                         args=(-10, max_frame),
                     )
@@ -1445,6 +1453,7 @@ with workspace_col:
                         help="Retroceder 1 cuadro",
                         key="frame_minus_1",
                         width="stretch",
+                        disabled=max_frame == 0,
                         on_click=_move_calibration_frame,
                         args=(-1, max_frame),
                     )
@@ -1454,25 +1463,35 @@ with workspace_col:
                         help="Avanzar 1 cuadro",
                         key="frame_plus_1",
                         width="stretch",
+                        disabled=max_frame == 0,
                         on_click=_move_calibration_frame,
                         args=(1, max_frame),
                     )
                 with frame_nav[3]:
-                    calib_frame_idx = st.slider(
-                        "Seleccionar cuadro del video (Frame Scrubber):",
-                        min_value=0,
-                        max_value=max_frame,
-                        value=min(st.session_state.get("calib_frame_idx", 0), max_frame),
-                        step=1,
-                        key="calib_frame_slider",
-                    )
-                    st.session_state["calib_frame_idx"] = calib_frame_idx
+                    if max_frame > 0:
+                        calib_frame_idx = st.slider(
+                            "Seleccionar cuadro del video (Frame Scrubber):",
+                            min_value=0,
+                            max_value=max_frame,
+                            value=min(st.session_state.get("calib_frame_idx", 0), max_frame),
+                            step=1,
+                            key="calib_frame_slider",
+                        )
+                        st.session_state["calib_frame_idx"] = calib_frame_idx
+                    else:
+                        calib_frame_idx = 0
+                        st.session_state["calib_frame_idx"] = calib_frame_idx
+                        if total_frames == 1:
+                            st.caption("El video contiene un solo cuadro.")
+                        else:
+                            st.warning("No se detectaron cuadros en el video.")
                 with frame_nav[4]:
                     st.button(
                         "+10",
                         help="Avanzar 10 cuadros",
                         key="frame_next_10",
                         width="stretch",
+                        disabled=max_frame == 0,
                         on_click=_move_calibration_frame,
                         args=(10, max_frame),
                     )
@@ -1535,7 +1554,7 @@ with workspace_col:
                         st.warning("P2 quedó marcado sin P1. Borrá los puntos y volvé a marcar el patrón.")
                     if manual_calibration:
                         st.caption(
-                            "La escala manual de la barra lateral tiene prioridad sobre los puntos marcados."
+                            "La escala manual de este panel tiene prioridad sobre los puntos marcados."
                         )
 
                     # Generar overlay visual sobre el cuadro
@@ -1845,10 +1864,10 @@ with workspace_col:
                 """
                 1. Elegí el tipo de movimiento y configurá el método de seguimiento en la barra lateral.
                 2. Subí una filmación `.mp4`, `.avi` o `.mov`, o reutilizá una que ya esté cargada.
-                3. Calibrá la escala con dos clics o ingresá una escala manual en la barra lateral.
+                3. Calibrá la escala con dos clics o ingresá la escala manual en el panel de calibración.
                 4. Verificá la vista previa del marcador HSV cuando uses ese método de seguimiento.
                 5. En movimientos circulares, podés cargar datos de Tracker como referencia opcional.
-                6. Ejecutá el análisis, revisá las pestañas de métricas, artefactos, validación, fuerzas e informe, y consultá en el chat lateral sin cambiar de pantalla.
+                6. Ejecutá el análisis y revisá sus resultados. El chat lateral puede responder preguntas generales o sobre una medición seleccionada.
                 """
             )
         with guide_right:
@@ -1861,11 +1880,9 @@ with workspace_col:
                   las magnitudes se presentan en N/kg.
                 - **Validación:** Tracker opcional para movimiento circular; en caída libre se compara g con referencia.
                 - **Artefactos:** dashboard, video anotado y diagrama de cuerpo libre cuando corresponde.
-                - **Informe y asistencia:** generación de informe y chat con el modelo local mediante Ollama.
+                - **Informe y asistencia:** generación de informe y chat contextual con el modelo local mediante Ollama.
                 """
             )
 
-if chat_col is not None:
-    with chat_col:
-        with st.container(border=True):
-            render_assistant_chat()
+with chat_col:
+    render_assistant_chat()
