@@ -13,6 +13,9 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
 from src.visualizer import (  # noqa: E402
+    _boxes_overlap_area,
+    _group_parallel_arrows,
+    _place_force_labels,
     plot_force_diagram,
     plot_free_fall_dashboard,
     plot_kinematics_dashboard,
@@ -124,6 +127,29 @@ class TestVisualizer(unittest.TestCase):
                     vector_scale_a=0.0,
                     vector_scale_f=0.0,
                 )
+
+    def test_parallel_and_tiny_force_labels_do_not_overlap(self):
+        arrows = [
+            {"label": "Normal", "kind": "normal", "fx": 0.0, "fy": 4.9, "unit": "N"},
+            {"label": "Peso", "kind": "peso", "fx": 0.0, "fy": -4.9, "unit": "N"},
+            {"label": "F resultante", "kind": "resultante", "fx": 0.58, "fy": 1.40, "unit": "N"},
+            {"label": "Fricción requerida", "kind": "friccion", "fx": 0.58, "fy": 1.40, "unit": "N"},
+            {"label": "Arrastre inferido", "kind": "arrastre", "fx": 0.0, "fy": -0.007, "unit": "N"},
+        ]
+        prepared = _group_parallel_arrows(arrows, scale_ref=4.9)
+        # Los dos vectores coincidentes deben desplazarse lateralmente para no taparse.
+        self.assertNotAlmostEqual(prepared[2]["sx"], prepared[3]["sx"])
+        for compact in (False, True):
+            fontsize = 6.5 if compact else 8.4
+            placements = _place_force_labels(prepared, scale_ref=4.9, fontsize=fontsize, compact=compact)
+            boxes = [box for _, _, box in placements]
+            for i in range(len(boxes)):
+                for j in range(i + 1, len(boxes)):
+                    self.assertEqual(
+                        _boxes_overlap_area(boxes[i], boxes[j], pad=0.0),
+                        0.0,
+                        f"Solapamiento entre etiquetas {i} y {j} (compact={compact})",
+                    )
 
 
 if __name__ == "__main__":
