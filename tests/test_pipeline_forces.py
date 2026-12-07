@@ -35,8 +35,14 @@ class TestPipelineForces(unittest.TestCase):
             self.assertTrue(os.path.exists(res["force_diagram_path"]))
             self.assertTrue(os.path.exists(res["annotated_video_path"]))
             self.assertTrue(os.path.exists(res["dashboard_path"]))
+            self.assertIn("kinematic_vectors", res)
+            self.assertIn("velocity", res["kinematic_vectors"])
+            self.assertIn("acceleration", res["kinematic_vectors"])
             ctx = build_report_context(res)
             self.assertEqual(ctx.experiment_type, "movimiento_circular")
+            self.assertIn("force", ctx.vectors)
+            self.assertIn("kinematics", ctx.vectors)
+            self.assertTrue(ctx.vectors["force"]["arrows"])
 
     def test_free_fall_pipeline_reports_g_and_forces(self):
         with temp_output() as out:
@@ -57,8 +63,13 @@ class TestPipelineForces(unittest.TestCase):
             self.assertIn("z_score_g", res)
             self.assertIn("f_arrastre", res["force_metrics"])
             self.assertTrue(os.path.exists(res["force_diagram_path"]))
+            self.assertIn("kinematic_vectors", res)
+            self.assertIn("velocity", res["kinematic_vectors"])
             ctx = build_report_context(res)
             self.assertEqual(ctx.experiment_type, "caida_libre")
+            self.assertIn("force", ctx.vectors)
+            self.assertIn("kinematics", ctx.vectors)
+            self.assertTrue(ctx.vectors["force"]["arrows"])
 
 
 class temp_output:  # noqa: N801 - context manager simple para tests

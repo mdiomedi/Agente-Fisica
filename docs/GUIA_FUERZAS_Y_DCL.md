@@ -108,6 +108,7 @@ Las fuerzas individuales se deducen del modelo de contacto. **No son mediciones 
 | `force_metrics` | dict | Todas las magnitudes con valor, incerteza y unidad. |
 | `force_limitations` | list | Limitaciones del modelo, incluidas en el informe. |
 | `force_diagram_vectors` | dict | Vectores usados para dibujar el DCL. Útil para depuración. |
+| `kinematic_vectors` | dict | Vectores de posición, velocidad y aceleración de un cuadro representativo, más la base intrínseca cuando corresponde. |
 | `df_forces` | DataFrame | Columnas de fuerza cuadro por cuadro. |
 
 En el frontend, el PNG del DCL se descarga con **⬇️ Descargar diagrama de fuerzas (.png)**.

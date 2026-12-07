@@ -1,6 +1,6 @@
 """Contrato normalizado de datos para informes y chat local."""
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from math import isfinite
 from typing import Any, Dict, Optional
 
@@ -104,6 +104,7 @@ class ReportContext:
     validation: Dict[str, Dict[str, float]]
     limitations: tuple[str, ...]
     artifacts: Dict[str, str]
+    vectors: Dict[str, Any] = field(default_factory=dict)
 
     def as_dict(self) -> Dict[str, Any]:
         return {
@@ -116,6 +117,7 @@ class ReportContext:
             "validation": self.validation,
             "limitations": list(self.limitations),
             "artifacts": self.artifacts,
+            "vectors": self.vectors,
         }
 
 
@@ -148,6 +150,121 @@ def _metric(
         uncertainty=numeric_uncertainty,
         unit=unit,
     )
+
+
+def _finite_number(value: Any) -> Optional[float]:
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError):
+        return None
+    return numeric if isfinite(numeric) else None
+
+
+def _normalize_force_vectors(raw: Any) -> Dict[str, Any]:
+    """Normaliza los vectores del DCL sin recalcular sus componentes."""
+    if not isinstance(raw, dict):
+        return {}
+
+    normalized: Dict[str, Any] = {}
+    frame_index = _finite_number(raw.get("frame_index"))
+    if frame_index is not None:
+        normalized["frame_index"] = int(frame_index)
+
+    point = raw.get("point")
+    if isinstance(point, (list, tuple)) and len(point) == 2:
+        px = _finite_number(point[0])
+        py = _finite_number(point[1])
+        if px is not None and py is not None:
+            normalized["point"] = [px, py]
+
+    for key in ("motion_type", "contact_model"):
+        value = raw.get(key)
+        if value is not None:
+            normalized[key] = str(value)
+
+    arrows = []
+    raw_arrows = raw.get("arrows")
+    if isinstance(raw_arrows, (list, tuple)):
+        for arrow in raw_arrows:
+            if not isinstance(arrow, dict):
+                continue
+            fx = _finite_number(arrow.get("fx"))
+            fy = _finite_number(arrow.get("fy"))
+            if fx is None or fy is None:
+                continue
+            arrows.append({
+                "label": str(arrow.get("label", "Fuerza")),
+                "fx": fx,
+                "fy": fy,
+                "unit": str(arrow.get("unit", "")),
+                "kind": str(arrow.get("kind", "")),
+            })
+    if arrows:
+        normalized["arrows"] = arrows
+
+    return normalized
+
+
+def _normalize_kinematic_vectors(raw: Any) -> Dict[str, Any]:
+    """Normaliza los vectores cinemáticos ya calculados por el pipeline."""
+    if not isinstance(raw, dict):
+        return {}
+
+    normalized: Dict[str, Any] = {}
+    frame_index = _finite_number(raw.get("frame_index"))
+    if frame_index is not None:
+        normalized["frame_index"] = int(frame_index)
+    frame = _finite_number(raw.get("frame"))
+    if frame is not None:
+        normalized["frame"] = int(frame)
+
+    if raw.get("motion_type") is not None:
+        normalized["motion_type"] = str(raw["motion_type"])
+
+    for key in ("t", "theta", "omega", "alpha", "radius"):
+        value = _finite_number(raw.get(key))
+        if value is not None:
+            normalized[key] = value
+
+    for key in ("position", "velocity", "acceleration"):
+        value = raw.get(key)
+        if not isinstance(value, dict):
+            continue
+        item: Dict[str, Any] = {}
+        for component in ("x", "y", "vx", "vy", "ax", "ay", "magnitude"):
+            number = _finite_number(value.get(component))
+            if number is not None:
+                item[component] = number
+        if value.get("unit") is not None:
+            item["unit"] = str(value["unit"])
+        if item:
+            normalized[key] = item
+
+    basis = raw.get("basis")
+    if isinstance(basis, dict):
+        clean_basis: Dict[str, Dict[str, float]] = {}
+        for key in ("tangent", "normal"):
+            vector = basis.get(key)
+            if not isinstance(vector, dict):
+                continue
+            bx = _finite_number(vector.get("x"))
+            by = _finite_number(vector.get("y"))
+            if bx is not None and by is not None:
+                clean_basis[key] = {"x": bx, "y": by}
+        if clean_basis:
+            normalized["basis"] = clean_basis
+
+    intrinsic = raw.get("intrinsic")
+    if isinstance(intrinsic, dict):
+        clean_intrinsic: Dict[str, float] = {}
+        for key, value in intrinsic.items():
+            number = _finite_number(value)
+            if number is not None:
+                clean_intrinsic[str(key)] = number
+        if clean_intrinsic:
+            normalized["intrinsic"] = clean_intrinsic
+
+    return normalized
 
 
 def build_report_context(
@@ -380,6 +497,18 @@ def build_report_context(
         if value:
             artifacts[key] = str(value)
 
+    vectors: Dict[str, Any] = {}
+    force_vectors = _normalize_force_vectors(
+        pipeline_result.get("force_diagram_vectors")
+    )
+    if force_vectors:
+        vectors["force"] = force_vectors
+    kinematic_vectors = _normalize_kinematic_vectors(
+        pipeline_result.get("kinematic_vectors")
+    )
+    if kinematic_vectors:
+        vectors["kinematics"] = kinematic_vectors
+
     return ReportContext(
         experiment_type=experiment_type,
         video_path=str(pipeline_result["video_path"]),
@@ -387,6 +516,7 @@ def build_report_context(
         validation=validation,
         limitations=tuple(dict.fromkeys(limitations)),
         artifacts=artifacts,
+        vectors=vectors,
     )
 
 

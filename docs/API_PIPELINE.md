@@ -102,6 +102,7 @@ Esta función **no acepta** `motion_type`, `mu` ni `tracker_file`. El frontend f
     "force_limitations": [...],
     "force_diagram_path": "data/output/dlf_fuerzas_...png",
     "force_diagram_vectors": {...},
+    "kinematic_vectors": {...},
     "df_forces": <DataFrame>,
     "dashboard_path": "data/output/dashboard_...png",
     "annotated_video_path": "data/output/video_anotado_...mp4",
@@ -131,6 +132,7 @@ Esta función **no acepta** `motion_type`, `mu` ni `tracker_file`. El frontend f
     "force_limitations": [...],
     "force_diagram_path": "data/output/dlf_fuerzas_...png",
     "force_diagram_vectors": {...},
+    "kinematic_vectors": {...},
     "df_forces": <DataFrame>,
     "dashboard_path": "data/output/dashboard_...png",
     "annotated_video_path": "data/output/video_anotado_...mp4",
@@ -168,7 +170,17 @@ El contexto incluye:
 - todas las métricas de `force_metrics`;
 - `force_limitations`;
 - las rutas de `dashboard_path`, `annotated_video_path` y `force_diagram_path`;
-- validación contra Tracker cuando existe.
+- validación contra Tracker cuando existe;
+- `context.vectors`, con los vectores cinemáticos (`kinematics`) y de fuerza
+  (`force`) de un cuadro representativo. Las componentes se copian tal como
+  las calcula el pipeline: no se recalculan ángulos, productos escalares ni
+  trabajo.
+
+El chat en modo medición recibe esos vectores en el prompt y puede describir
+su dirección leyendo las componentes `x` e `y`. La restricción de no hacer
+cálculos nuevos sigue vigente: si la pregunta pide un dato derivado (por
+ejemplo, trabajo) o la dirección en otro instante, el chat debe indicar que no
+está disponible y recomendar el video anotado o el diagrama de fuerzas.
 
 ---
 

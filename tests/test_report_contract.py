@@ -38,6 +38,7 @@ class ReportContractTests(unittest.TestCase):
         context = build_report_context(self.result)
         self.assertEqual(context.video_path, "data/videos/prueba.mp4")
         self.assertIn("omega", context.metrics)
+        self.assertEqual(context.vectors, {})
         self.assertIn(
             "No se proporcionó un archivo de Tracker",
             context.limitations[0],
@@ -103,6 +104,79 @@ class ReportContractTests(unittest.TestCase):
         self.assertIn("f_tension", context.metrics)
         self.assertTrue(any("Tensión inferida" in item for item in context.limitations))
         self.assertEqual(context.artifacts["force_diagram_path"], "data/output/dcl.png")
+
+    def test_vectors_are_included_without_recalculation(self):
+        result = dict(self.result)
+        result["force_diagram_vectors"] = {
+            "frame_index": 90,
+            "point": (0.1, 0.2),
+            "contact_model": "hilo",
+            "motion_type": "circular_horizontal",
+            "arrows": [
+                {
+                    "label": "F resultante",
+                    "fx": -1.5,
+                    "fy": 2.0,
+                    "unit": "N",
+                    "kind": "resultante",
+                },
+                {
+                    "label": "Peso",
+                    "fx": 0.0,
+                    "fy": -4.9,
+                    "unit": "N",
+                    "kind": "peso",
+                },
+            ],
+        }
+        result["kinematic_vectors"] = {
+            "frame_index": 90,
+            "t": 3.0,
+            "motion_type": "circular_horizontal",
+            "position": {"x": 0.1, "y": 0.2, "unit": "m"},
+            "velocity": {
+                "vx": 0.0,
+                "vy": 1.25,
+                "magnitude": 1.25,
+                "unit": "m/s",
+            },
+            "acceleration": {
+                "ax": -3.0,
+                "ay": 0.0,
+                "magnitude": 3.0,
+                "unit": "m/s²",
+            },
+            "theta": 1.2,
+            "omega": 3.5,
+            "radius": 0.25,
+            "basis": {
+                "tangent": {"x": 0.0, "y": 1.0},
+                "normal": {"x": -1.0, "y": 0.0},
+            },
+            "intrinsic": {
+                "a_tangencial": 0.0,
+                "a_centripeta_cinematica": 3.06,
+            },
+        }
+
+        context = build_report_context(result)
+
+        self.assertIn("force", context.vectors)
+        self.assertIn("kinematics", context.vectors)
+        self.assertEqual(context.vectors["force"]["point"], [0.1, 0.2])
+        self.assertEqual(
+            context.vectors["force"]["arrows"][0]["fx"],
+            -1.5,
+        )
+        self.assertEqual(
+            context.vectors["kinematics"]["velocity"]["vy"],
+            1.25,
+        )
+        self.assertEqual(
+            context.vectors["kinematics"]["basis"]["normal"]["x"],
+            -1.0,
+        )
+        self.assertIn("vectors", context.as_dict())
 
     def test_free_fall_context(self):
         result = {

@@ -288,6 +288,170 @@ def _format_dashboard_panels_for_chat(context: ReportContext) -> List[str]:
     return lines
 
 
+def _number_in(value: Any) -> Optional[float]:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def _xy_text(data: Dict[str, Any], keys: Sequence[str], unit: str) -> str:
+    parts = []
+    for key in keys:
+        value = _number_in(data.get(key))
+        if value is not None:
+            suffix = f" {unit}" if unit else ""
+            parts.append(f"{key} = {_format_chat_number(value)}{suffix}")
+    return ", ".join(parts)
+
+
+def _format_vectors_for_chat(vectors: Dict[str, Any]) -> List[str]:
+    """Resume los vectores de un cuadro representativo para el chat.
+
+    Solo presenta componentes ya calculadas; no deriva productos, ángulos ni
+    magnitudes nuevas.
+    """
+    if not isinstance(vectors, dict) or not vectors:
+        return []
+
+    kinematics = vectors.get("kinematics")
+    force = vectors.get("force")
+    kinematics = kinematics if isinstance(kinematics, dict) else {}
+    force = force if isinstance(force, dict) else {}
+
+    frame_value = _number_in(kinematics.get("frame"))
+    frame_index = _number_in(kinematics.get("frame_index"))
+    if frame_index is None:
+        frame_index = _number_in(force.get("frame_index"))
+    frame_text = ""
+    if frame_value is not None:
+        frame_text = f" (cuadro {int(frame_value)}"
+        if (
+            frame_index is not None
+            and int(frame_index) != int(frame_value)
+        ):
+            frame_text += f", fila {int(frame_index)} del análisis"
+        frame_text += ")"
+    elif frame_index is not None:
+        frame_text = f" (fila {int(frame_index)} del análisis)"
+    time_text = ""
+    time_value = _number_in(kinematics.get("t"))
+    if time_value is not None:
+        time_text = f", t = {_format_chat_number(time_value)} s"
+
+    lines = [
+        f"- Vectores del cuadro representativo{frame_text}{time_text} "
+        "(X hacia la derecha, Y hacia arriba):"
+    ]
+
+    position = kinematics.get("position")
+    if isinstance(position, dict):
+        text = _xy_text(position, ("x", "y"), "m")
+        if text:
+            lines.append(f"  - Posición: {text}")
+
+    velocity = kinematics.get("velocity")
+    if isinstance(velocity, dict):
+        text = _xy_text(velocity, ("vx", "vy"), "m/s")
+        if text:
+            magnitude = _number_in(velocity.get("magnitude"))
+            if magnitude is not None:
+                text += f", módulo = {_format_chat_number(magnitude)} m/s"
+            lines.append(
+                "  - Velocidad (dirección instantánea del movimiento): " + text
+            )
+
+    acceleration = kinematics.get("acceleration")
+    if isinstance(acceleration, dict):
+        text = _xy_text(acceleration, ("ax", "ay"), "m/s²")
+        if text:
+            magnitude = _number_in(acceleration.get("magnitude"))
+            if magnitude is not None:
+                text += f", módulo = {_format_chat_number(magnitude)} m/s²"
+            lines.append("  - Aceleración: " + text)
+
+    scalar_parts = []
+    for key, label, unit in (
+        ("theta", "theta (desenrollado)", "rad"),
+        ("omega", "omega", "rad/s"),
+        ("alpha", "alpha", "rad/s²"),
+        ("radius", "radio R", "m"),
+    ):
+        value = _number_in(kinematics.get(key))
+        if value is not None:
+            scalar_parts.append(
+                f"{label} = {_format_chat_number(value)} {unit}"
+            )
+    if scalar_parts:
+        lines.append("  - " + ", ".join(scalar_parts))
+
+    basis = kinematics.get("basis")
+    if isinstance(basis, dict):
+        basis_parts = []
+        tangent = basis.get("tangent")
+        if isinstance(tangent, dict):
+            text = _xy_text(tangent, ("x", "y"), "")
+            if text:
+                basis_parts.append(f"u_t = ({text})")
+        normal = basis.get("normal")
+        if isinstance(normal, dict):
+            text = _xy_text(normal, ("x", "y"), "")
+            if text:
+                basis_parts.append(f"u_n = ({text}) (apunta hacia el centro)")
+        if basis_parts:
+            lines.append("  - Base intrínseca: " + "; ".join(basis_parts))
+
+    intrinsic = kinematics.get("intrinsic")
+    if isinstance(intrinsic, dict):
+        intrinsic_labels = {
+            "v_tangencial": ("v_tangencial", "m/s"),
+            "v_normal_residuo": ("v_normal_residuo", "m/s"),
+            "a_tangencial": ("a_tangencial", "m/s²"),
+            "a_centripeta_derivada": ("a_centripeta_derivada", "m/s²"),
+            "a_centripeta_cinematica": ("a_centripeta_cinematica", "m/s²"),
+        }
+        intrinsic_parts = []
+        for key, (label, unit) in intrinsic_labels.items():
+            value = _number_in(intrinsic.get(key))
+            if value is not None:
+                intrinsic_parts.append(
+                    f"{label} = {_format_chat_number(value)} {unit}"
+                )
+        if intrinsic_parts:
+            lines.append(
+                "  - Componentes intrínsecas: " + ", ".join(intrinsic_parts)
+            )
+
+    arrows = force.get("arrows")
+    if isinstance(arrows, list) and arrows:
+        contact_model = force.get("contact_model")
+        title = "  - Vectores de fuerza"
+        if contact_model:
+            title += f" (modelo de contacto: {contact_model})"
+        lines.append(title + ":")
+        for arrow in arrows:
+            if not isinstance(arrow, dict):
+                continue
+            label = str(arrow.get("label", "Fuerza"))
+            unit = str(arrow.get("unit", ""))
+            suffix = f" {unit}" if unit else ""
+            fx = _number_in(arrow.get("fx"))
+            fy = _number_in(arrow.get("fy"))
+            if fx is None or fy is None:
+                continue
+            lines.append(
+                f"    - {label}: Fx = {_format_chat_number(fx)}{suffix}, "
+                f"Fy = {_format_chat_number(fy)}{suffix}"
+            )
+
+    lines.append(
+        "  - Estos vectores son instantáneos (un solo cuadro), no una serie "
+        "temporal. Podés leer sus componentes y describir su dirección, pero "
+        "no combinarlos para calcular trabajo, productos escalares, ángulos "
+        "ni otras magnitudes nuevas."
+    )
+    return lines
+
+
 def _format_context_for_chat(context: ReportContext) -> str:
     """Resume la medición sin rutas ni estructuras internas."""
     lines = [
@@ -307,6 +471,8 @@ def _format_context_for_chat(context: ReportContext) -> str:
             lines.append(f"  - {label}: {_format_metric_for_chat(metric)}")
     else:
         lines.append("- Métricas de la medición: no disponibles.")
+
+    lines.extend(_format_vectors_for_chat(context.vectors))
 
     if context.validation:
         lines.append("- Validación externa con Tracker:")
@@ -371,7 +537,10 @@ def build_measurement_chat_prompt(
         "física breve sobre el movimiento.\n"
         "3. Usá exclusivamente los datos proporcionados; no calcules cifras "
         "nuevas, no agregues decimales que no aparezcan en los datos ni "
-        "inventes valores. Si un dato no figura, decí que no está disponible.\n"
+        "inventes valores. Si un dato no figura, decí que no está disponible. "
+        "Podés leer las componentes de los vectores y describir su dirección, "
+        "pero no combines componentes para calcular productos escalares, "
+        "trabajo, energía, ángulos ni otras magnitudes derivadas.\n"
         "4. Aclará que las fuerzas individuales son inferidas del modelo de "
         "contacto cuando las menciones.\n"
         "5. Convención del proyecto: X crece hacia la derecha e Y hacia arriba "
@@ -393,7 +562,12 @@ def build_measurement_chat_prompt(
         "anterior, contrastá lo dicho previamente contra los RESULTADOS DEL "
         "EXPERIMENTO ACTUAL y corregite basándote únicamente en los datos "
         "numéricos verificables. El historial puede contener respuestas "
-        "incorrectas; los datos actuales tienen prioridad."
+        "incorrectas; los datos actuales tienen prioridad.\n"
+        "9. Los vectores disponibles corresponden a un único cuadro "
+        "representativo del video, no a una serie temporal. Si la pregunta "
+        "pide la dirección en otro instante, aclaralo y recomendá revisar el "
+        "video anotado o el diagrama de fuerzas. No afirmes que viste esos "
+        "archivos."
     )
 
     metrics_summary = _format_context_for_chat(context)

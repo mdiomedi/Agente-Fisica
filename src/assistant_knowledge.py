@@ -239,6 +239,11 @@ KNOWLEDGE_CHUNKS: Tuple[KnowledgeChunk, ...] = (
             "fricción",
             "arrastre",
             "n/kg",
+            "vector",
+            "vectores",
+            "dirección",
+            "componentes",
+            "resultante",
         ),
         content=(
             "La fuerza resultante se obtiene de la aceleración medida: "
@@ -249,7 +254,10 @@ KNOWLEDGE_CHUNKS: Tuple[KnowledgeChunk, ...] = (
             "fricción máxima y margen) y genérico (restricción requerida). En "
             "caída libre se usa aire para arrastre inferido o genérico. Las "
             "fuerzas individuales son inferidas del modelo, no medidas "
-            "directamente. El DCL se genera como PNG independiente."
+            "directamente. El DCL se genera como PNG independiente. En modo "
+            "medición el chat recibe también los vectores cinemáticos y de "
+            "fuerza de un cuadro representativo, con sus componentes x e y, "
+            "para describir direcciones sin recalcular."
         ),
     ),
     KnowledgeChunk(

@@ -209,6 +209,9 @@ class ReportGeneratorTests(unittest.TestCase):
         self.assertIn("posiciones x(t) o y(t)", system_prompt)
         self.assertIn("El historial puede contener respuestas incorrectas", system_prompt)
         self.assertIn("los datos actuales tienen prioridad", system_prompt)
+        self.assertIn("cuadro representativo", system_prompt)
+        self.assertIn("no combines componentes", system_prompt)
+        self.assertIn("trabajo", system_prompt)
         self.assertNotIn("video_path", user_prompt)
         self.assertNotIn("dashboard_path", user_prompt)
         self.assertNotIn("data/output", user_prompt)
@@ -574,6 +577,107 @@ class ReportGeneratorTests(unittest.TestCase):
             _filter_chat_history(history, "general", max_messages=0),
             [],
         )
+
+    def test_chat_context_includes_representative_vectors(self):
+        result = dict(self.result)
+        result["force_diagram_vectors"] = {
+            "frame_index": 90,
+            "point": (0.1, 0.2),
+            "contact_model": "hilo",
+            "motion_type": "circular_horizontal",
+            "arrows": [
+                {
+                    "label": "F resultante",
+                    "fx": -1.5,
+                    "fy": 2.0,
+                    "unit": "N",
+                    "kind": "resultante",
+                },
+                {
+                    "label": "Peso",
+                    "fx": 0.0,
+                    "fy": -4.9,
+                    "unit": "N",
+                    "kind": "peso",
+                },
+            ],
+        }
+        result["kinematic_vectors"] = {
+            "frame_index": 90,
+            "frame": 90,
+            "t": 3.0,
+            "motion_type": "circular_horizontal",
+            "position": {"x": 0.1, "y": 0.2, "unit": "m"},
+            "velocity": {
+                "vx": 0.0,
+                "vy": 1.25,
+                "magnitude": 1.25,
+                "unit": "m/s",
+            },
+            "acceleration": {
+                "ax": -3.0,
+                "ay": 0.0,
+                "magnitude": 3.0,
+                "unit": "m/s²",
+            },
+            "theta": 1.2,
+            "omega": 3.5,
+            "radius": 0.25,
+            "basis": {
+                "tangent": {"x": 0.0, "y": 1.0},
+                "normal": {"x": -1.0, "y": 0.0},
+            },
+            "intrinsic": {
+                "a_tangencial": 0.0,
+                "a_centripeta_cinematica": 3.06,
+            },
+        }
+        context = build_report_context(result)
+
+        text = _format_context_for_chat(context)
+
+        self.assertIn("Vectores del cuadro representativo (cuadro 90)", text)
+        self.assertIn("t = 3 s", text)
+        self.assertIn("X hacia la derecha, Y hacia arriba", text)
+        self.assertIn("vx = 0 m/s, vy = 1.25 m/s", text)
+        self.assertIn("ax = -3 m/s², ay = 0 m/s²", text)
+        self.assertIn("u_n = (x = -1, y = 0) (apunta hacia el centro)", text)
+        self.assertIn("F resultante: Fx = -1.5 N, Fy = 2 N", text)
+        self.assertIn("Estos vectores son instantáneos", text)
+        self.assertIn("no combinarlos para calcular trabajo", text)
+
+    def test_chat_context_distinguishes_frame_and_row(self):
+        result = dict(self.result)
+        result["kinematic_vectors"] = {
+            "frame_index": 42,
+            "frame": 50,
+            "velocity": {"vx": 1.0, "vy": 0.0, "unit": "m/s"},
+        }
+        context = build_report_context(result)
+
+        text = _format_context_for_chat(context)
+
+        self.assertIn("(cuadro 50, fila 42 del análisis)", text)
+
+    def test_chat_context_labels_row_when_only_forces_exist(self):
+        result = dict(self.result)
+        result["force_diagram_vectors"] = {
+            "frame_index": 42,
+            "arrows": [
+                {
+                    "label": "Peso",
+                    "fx": 0.0,
+                    "fy": -4.9,
+                    "unit": "N",
+                    "kind": "peso",
+                },
+            ],
+        }
+        context = build_report_context(result)
+
+        text = _format_context_for_chat(context)
+
+        self.assertIn("(fila 42 del análisis)", text)
 
     def test_deterministic_report_keeps_real_metrics(self):
         report = render_deterministic_report(self.context)

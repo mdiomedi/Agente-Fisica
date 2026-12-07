@@ -222,6 +222,108 @@ def compute_circular_kinematics(
     return df_out
 
 
+def get_kinematic_vectors(
+    df: pd.DataFrame,
+    frame_index: Optional[int] = None,
+    motion_type: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Extrae los vectores cinemáticos de un cuadro representativo.
+
+    Solo selecciona valores ya calculados por ``compute_cartesian_kinematics``
+    o ``compute_circular_kinematics``; no deriva magnitudes nuevas. Los
+    vectores están expresados en coordenadas físicas: X hacia la derecha e
+    Y hacia arriba. Si un dato no existe en el DataFrame, se omite.
+    """
+    if df is None or len(df) == 0:
+        raise ValueError("El DataFrame cinemático está vacío.")
+
+    index = len(df) // 2 if frame_index is None else int(frame_index)
+    index = max(0, min(index, len(df) - 1))
+    row = df.iloc[index]
+
+    def _value(name: str) -> Optional[float]:
+        if name not in df.columns:
+            return None
+        try:
+            value = float(row[name])
+        except (TypeError, ValueError):
+            return None
+        return value if np.isfinite(value) else None
+
+    vectors: Dict[str, Any] = {"frame_index": index}
+    if motion_type is not None:
+        vectors["motion_type"] = motion_type
+
+    frame = _value("frame")
+    if frame is not None:
+        vectors["frame"] = int(frame)
+    t = _value("t")
+    if t is not None:
+        vectors["t"] = t
+
+    x = _value("x_filt")
+    y = _value("y_filt")
+    if x is not None and y is not None:
+        vectors["position"] = {"x": x, "y": y, "unit": "m"}
+
+    vx = _value("vx_filt")
+    vy = _value("vy_filt")
+    if vx is not None and vy is not None:
+        velocity: Dict[str, Any] = {"vx": vx, "vy": vy, "unit": "m/s"}
+        speed = _value("v_mag_filt")
+        if speed is not None:
+            velocity["magnitude"] = speed
+        vectors["velocity"] = velocity
+
+    ax = _value("ax_filt")
+    ay = _value("ay_filt")
+    if ax is not None and ay is not None:
+        acceleration: Dict[str, Any] = {
+            "ax": ax,
+            "ay": ay,
+            "unit": "m/s²",
+        }
+        magnitude = _value("a_mag_filt")
+        if magnitude is not None:
+            acceleration["magnitude"] = magnitude
+        vectors["acceleration"] = acceleration
+
+    for name, key in (
+        ("theta_filt", "theta"),
+        ("omega_filt", "omega"),
+        ("alpha_filt", "alpha"),
+        ("r", "radius"),
+    ):
+        value = _value(name)
+        if value is not None:
+            vectors[key] = value
+
+    basis: Dict[str, Dict[str, float]] = {}
+    for prefix, key in (("ut", "tangent"), ("un", "normal")):
+        bx = _value(f"{prefix}_x")
+        by = _value(f"{prefix}_y")
+        if bx is not None and by is not None:
+            basis[key] = {"x": bx, "y": by}
+    if basis:
+        vectors["basis"] = basis
+
+    intrinsic: Dict[str, float] = {}
+    for name in (
+        "v_tangencial",
+        "v_normal_residuo",
+        "a_tangencial",
+        "a_centripeta_derivada",
+        "a_centripeta_cinematica",
+    ):
+        value = _value(name)
+        if value is not None:
+            intrinsic[name] = value
+    if intrinsic:
+        vectors["intrinsic"] = intrinsic
+
+    return vectors
+
+
 # Alias para compatibilidad hacia atrás
 compute_kinematics = compute_circular_kinematics
 
