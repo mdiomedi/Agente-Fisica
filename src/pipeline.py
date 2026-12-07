@@ -32,6 +32,7 @@ from src.kinematics import (
     compute_circular_kinematics,
     fit_free_fall,
     fit_mcu,
+    get_kinematic_vectors,
 )
 from src.tracker_comparison import load_tracker_file, compare_trajectories
 from src.tracking import VideoTracker
@@ -194,6 +195,12 @@ def run_pipeline(
         g_m_s2=g_ref_m_s2,
         contact_model=contact_model,
     )
+    representative_frame = len(df_kin) // 2
+    kinematic_vectors = get_kinematic_vectors(
+        df_kin,
+        frame_index=representative_frame,
+        motion_type=motion_type,
+    )
     force_summary = summarize_forces(
         df_forces,
         motion_type=motion_type,
@@ -209,6 +216,7 @@ def run_pipeline(
         },
         contact_model=contact_model,
         mu=mu,
+        frame_index=representative_frame,
     )
     force_diagram_vectors = get_diagram_vectors(
         df_forces,
@@ -216,6 +224,7 @@ def run_pipeline(
         mass_kg=mass_kg,
         contact_model=contact_model,
         g_m_s2=g_ref_m_s2,
+        frame_index=representative_frame,
     )
     force_notes = force_limitations(
         motion_type,
@@ -311,6 +320,7 @@ def run_pipeline(
         "force_limitations": list(force_notes),
         "force_diagram_path": force_diagram_out,
         "force_diagram_vectors": force_diagram_vectors,
+        "kinematic_vectors": kinematic_vectors,
         "df_forces": df_forces,
         "dashboard_path": dashboard_out,
         "annotated_video_path": video_out,
@@ -402,6 +412,12 @@ def run_free_fall_pipeline(
         contact_model=contact_model,
         g_exp_m_s2=fit_res["g"],
     )
+    representative_frame = len(df_kin) // 2
+    kinematic_vectors = get_kinematic_vectors(
+        df_kin,
+        frame_index=representative_frame,
+        motion_type="caida_libre",
+    )
     force_summary = summarize_forces(
         df_forces,
         motion_type="caida_libre",
@@ -419,6 +435,7 @@ def run_free_fall_pipeline(
         contact_model=contact_model,
         g_m_s2=g_ref_m_s2,
         g_exp_m_s2=fit_res["g"],
+        frame_index=representative_frame,
     )
     force_notes = force_limitations(
         "caida_libre",
@@ -494,6 +511,7 @@ def run_free_fall_pipeline(
         "force_limitations": list(force_notes),
         "force_diagram_path": force_diagram_out,
         "force_diagram_vectors": force_diagram_vectors,
+        "kinematic_vectors": kinematic_vectors,
         "df_forces": df_forces,
         "dashboard_path": dashboard_out,
         "annotated_video_path": video_out,

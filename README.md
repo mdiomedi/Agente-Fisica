@@ -67,7 +67,7 @@ Luego, después de procesar un video real o la demo sintética:
 1. Pulsar **Generar borrador de informe**.
 2. Revisar el Markdown generado.
 3. Descargar el informe con **Descargar informe (.md)**.
-4. Usar el chat inferior para consultar métricas, limitaciones y comparación con Tracker.
+4. Usar el chat inferior para consultar métricas, limitaciones, comparación con Tracker y los vectores de un cuadro representativo. El chat describe esos datos, pero no calcula magnitudes nuevas (por ejemplo, trabajo).
 
 Modelo predeterminado:
 
