@@ -1,0 +1,1857 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Agente de Análisis de Movimiento Circular — Física I (Grupo 6)</title>
+  <style>
+    /* =====================================================================
+       VARIABLES Y TEMAS (Oscuro por defecto / Claro para proyector con tecla T)
+       ===================================================================== */
+    :root {
+      --bg: #0b1120;
+      --bg-elev: #111827;
+      --bg-card: rgba(17, 24, 39, 0.88);
+      --bg-card-soft: rgba(30, 41, 59, 0.55);
+      --border: rgba(148, 163, 184, 0.22);
+      --border-accent: rgba(56, 189, 248, 0.45);
+      --text: #f8fafc;
+      --text-muted: #94a3b8;
+      --text-soft: #cbd5e1;
+      --accent: #38bdf8;
+      --accent-2: #818cf8;
+      --green: #34d399;
+      --red: #fb7185;
+      --amber: #fbbf24;
+      --purple: #c084fc;
+      --shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+      --svg-bg: #0f172a;
+      --svg-grid: rgba(148, 163, 184, 0.14);
+      --svg-line: #cbd5e1;
+      --svg-muted: #64748b;
+    }
+
+    body.light {
+      --bg: #f1f5f9;
+      --bg-elev: #ffffff;
+      --bg-card: #ffffff;
+      --bg-card-soft: #f8fafc;
+      --border: #cbd5e1;
+      --border-accent: #0284c7;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --text-soft: #334155;
+      --accent: #0284c7;
+      --accent-2: #4f46e5;
+      --green: #059669;
+      --red: #e11d48;
+      --amber: #d97706;
+      --purple: #7c3aed;
+      --shadow: 0 12px 32px rgba(15, 23, 42, 0.1);
+      --svg-bg: #f8fafc;
+      --svg-grid: rgba(100, 116, 139, 0.18);
+      --svg-line: #1e293b;
+      --svg-muted: #64748b;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* =====================================================================
+       LAYOUT DEL DECK
+       ===================================================================== */
+    .deck {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background:
+        radial-gradient(circle at 12% 14%, rgba(56, 189, 248, 0.10), transparent 36%),
+        radial-gradient(circle at 88% 84%, rgba(129, 140, 248, 0.10), transparent 40%),
+        var(--bg);
+    }
+
+    .slide {
+      position: absolute;
+      inset: 0;
+      padding: 2.4rem 3.4rem 4.2rem;
+      display: flex;
+      flex-direction: column;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateX(30px);
+      transition: opacity 0.32s ease, transform 0.32s ease;
+      overflow-y: auto;
+    }
+
+    .slide.active {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateX(0);
+    }
+
+    .slide.prev {
+      transform: translateX(-30px);
+    }
+
+    .slide-inner {
+      width: 100%;
+      max-width: 1280px;
+      margin: 0 auto;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 1.15rem;
+    }
+
+    /* Encabezados de diapositiva */
+    .slide-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 0.7rem;
+      margin-bottom: 0.25rem;
+    }
+
+    .section-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      font-size: 0.78rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--accent);
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid var(--border-accent);
+      border-radius: 999px;
+      padding: 0.26rem 0.78rem;
+    }
+
+    .section-pill.anexo {
+      color: var(--amber);
+      background: rgba(251, 191, 36, 0.12);
+      border-color: rgba(251, 191, 36, 0.45);
+    }
+
+    h1 {
+      font-size: clamp(2.1rem, 3.6vw, 3.3rem);
+      font-weight: 800;
+      line-height: 1.12;
+      letter-spacing: -0.02em;
+    }
+
+    h2 {
+      font-size: clamp(1.55rem, 2.4vw, 2.15rem);
+      font-weight: 800;
+      line-height: 1.18;
+      letter-spacing: -0.015em;
+    }
+
+    h3 {
+      font-size: 1.08rem;
+      font-weight: 700;
+      color: var(--accent);
+      margin-bottom: 0.45rem;
+    }
+
+    p, li {
+      font-size: 0.98rem;
+      line-height: 1.5;
+      color: var(--text-soft);
+    }
+
+    ul {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 0.48rem;
+    }
+
+    ul li {
+      position: relative;
+      padding-left: 1.15rem;
+    }
+
+    ul li::before {
+      content: "▸";
+      position: absolute;
+      left: 0;
+      color: var(--accent);
+      font-weight: 700;
+    }
+
+    strong { color: var(--text); font-weight: 700; }
+
+    code {
+      font-family: "JetBrains Mono", "Fira Code", ui-monospace, monospace;
+      font-size: 0.85em;
+      background: rgba(56, 189, 248, 0.12);
+      color: var(--accent);
+      padding: 0.12rem 0.38rem;
+      border-radius: 5px;
+    }
+
+    /* Grillas y Tarjetas */
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.15rem; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
+    .grid-12 { display: grid; grid-template-columns: 1.15fr 1fr; gap: 1.2rem; align-items: stretch; }
+    .grid-21 { display: grid; grid-template-columns: 1fr 1.25fr; gap: 1.2rem; align-items: stretch; }
+
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 1.15rem 1.3rem;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      gap: 0.55rem;
+    }
+
+    .card.accent-top { border-top: 3px solid var(--accent); }
+    .card.green-top { border-top: 3px solid var(--green); }
+    .card.amber-top { border-top: 3px solid var(--amber); }
+    .card.red-top { border-top: 3px solid var(--red); }
+    .card.purple-top { border-top: 3px solid var(--purple); }
+    .card.soft { background: var(--bg-card-soft); box-shadow: none; }
+
+    .badge-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+
+    .chip {
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--text-soft);
+      background: var(--bg-card-soft);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 0.3rem 0.78rem;
+    }
+
+    .chip.blue { color: var(--accent); border-color: var(--border-accent); }
+    .chip.green { color: var(--green); border-color: rgba(52, 211, 153, 0.45); }
+    .chip.amber { color: var(--amber); border-color: rgba(251, 191, 36, 0.45); }
+    .chip.red { color: var(--red); border-color: rgba(251, 113, 133, 0.45); }
+
+    /* =====================================================================
+       TIPOGRAFÍA MATEMÁTICA (100% OFFLINE SIN DEPENDENCIAS)
+       ===================================================================== */
+    .eq-box {
+      background: var(--bg-card-soft);
+      border: 1px solid var(--border-accent);
+      border-left: 4px solid var(--accent);
+      border-radius: 10px;
+      padding: 0.65rem 1rem;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 1.2rem;
+      font-family: "STIX Two Math", "Cambria Math", "Times New Roman", Georgia, serif;
+      font-size: 1.22rem;
+      color: var(--text);
+    }
+
+    .eq-box.amber { border-color: rgba(251, 191, 36, 0.45); border-left-color: var(--amber); }
+    .eq-box.green { border-color: rgba(52, 211, 153, 0.45); border-left-color: var(--green); }
+    .eq-box.red { border-color: rgba(251, 113, 133, 0.45); border-left-color: var(--red); }
+
+    .eq {
+      font-family: "STIX Two Math", "Cambria Math", "Times New Roman", Georgia, serif;
+      font-size: 1.08em;
+      color: var(--text);
+      white-space: nowrap;
+    }
+
+    .vec {
+      position: relative;
+      display: inline-block;
+      font-style: italic;
+      font-weight: 600;
+      padding-top: 0.15em;
+    }
+
+    .vec::before {
+      content: "→";
+      position: absolute;
+      top: -0.45em;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 0.68em;
+      font-style: normal;
+      line-height: 1;
+    }
+
+    .hat {
+      position: relative;
+      display: inline-block;
+      font-weight: 700;
+    }
+
+    .hat::before {
+      content: "^";
+      position: absolute;
+      top: -0.42em;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 0.8em;
+      line-height: 1;
+    }
+
+    .frac {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      vertical-align: middle;
+      margin: 0 0.16em;
+      font-size: 0.88em;
+      line-height: 1.1;
+    }
+
+    .frac .num {
+      border-bottom: 1.5px solid currentColor;
+      padding: 0 0.22em 0.08em;
+    }
+
+    .frac .den {
+      padding: 0.08em 0.22em 0;
+    }
+
+    sub, sup { font-size: 0.72em; line-height: 0; }
+
+    /* Tablas */
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.88rem;
+    }
+
+    th, td {
+      text-align: left;
+      padding: 0.5rem 0.65rem;
+      border-bottom: 1px solid var(--border);
+    }
+
+    th {
+      color: var(--accent);
+      font-weight: 700;
+      font-size: 0.8rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      background: var(--bg-card-soft);
+    }
+
+    td { color: var(--text-soft); }
+    tr:last-child td { border-bottom: none; }
+
+    .ok { color: var(--green); font-weight: 700; }
+    .warn { color: var(--amber); font-weight: 700; }
+    .err { color: var(--red); font-weight: 700; }
+
+    /* SVGs e imágenes */
+    .diagram-wrap {
+      background: var(--svg-bg);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 0.6rem;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 0.35rem;
+    }
+
+    .diagram-wrap svg {
+      width: 100%;
+      height: auto;
+      max-height: 360px;
+      display: block;
+    }
+
+    .diagram-caption {
+      font-size: 0.78rem;
+      color: var(--text-muted);
+      text-align: center;
+    }
+
+    .img-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 0.7rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+      cursor: zoom-in;
+      transition: border-color 0.2s ease, transform 0.2s ease;
+    }
+
+    .img-card:hover {
+      border-color: var(--accent);
+      transform: translateY(-2px);
+    }
+
+    .img-card img {
+      width: 100%;
+      height: 360px;
+      object-fit: contain;
+      background: #ffffff;
+      border-radius: 8px;
+      padding: 4px;
+    }
+
+    .img-wide {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 0.55rem;
+      cursor: zoom-in;
+      transition: border-color 0.2s ease;
+    }
+
+    .img-wide:hover { border-color: var(--accent); }
+
+    .img-wide img {
+      width: 100%;
+      max-height: 390px;
+      object-fit: contain;
+      background: #ffffff;
+      border-radius: 8px;
+      display: block;
+    }
+
+    /* Portada especial */
+    .hero-box {
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.16), rgba(129, 140, 248, 0.10) 55%, var(--bg-card));
+      border: 1px solid var(--border-accent);
+      border-radius: 24px;
+      padding: 2.5rem 2.8rem;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      gap: 1.35rem;
+    }
+
+    .hero-sub {
+      font-size: 1.22rem;
+      color: var(--text-soft);
+      max-width: 820px;
+      line-height: 1.48;
+    }
+
+    .hero-meta {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 1rem;
+      margin-top: 0.6rem;
+      padding-top: 1.15rem;
+      border-top: 1px solid var(--border);
+    }
+
+    .meta-label {
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--accent);
+      font-weight: 700;
+      margin-bottom: 0.2rem;
+    }
+
+    .meta-val {
+      font-size: 0.92rem;
+      color: var(--text);
+      font-weight: 600;
+      line-height: 1.35;
+    }
+
+    /* Callouts */
+    .callout {
+      background: rgba(56, 189, 248, 0.09);
+      border: 1px solid var(--border-accent);
+      border-radius: 12px;
+      padding: 0.75rem 1rem;
+      font-size: 0.92rem;
+      color: var(--text-soft);
+    }
+
+    .callout.amber {
+      background: rgba(251, 191, 36, 0.09);
+      border-color: rgba(251, 191, 36, 0.45);
+    }
+
+    .callout.green {
+      background: rgba(52, 211, 153, 0.09);
+      border-color: rgba(52, 211, 153, 0.45);
+    }
+
+    /* =====================================================================
+       BARRA DE CONTROLES INFERIOR + PROGRESO + NOTAS DEL ORADOR
+       ===================================================================== */
+    .progress-track {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 4px;
+      background: rgba(148, 163, 184, 0.16);
+      z-index: 50;
+    }
+
+    .progress-bar {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--accent), var(--accent-2));
+      transition: width 0.25s ease;
+    }
+
+    .controls {
+      position: fixed;
+      bottom: 0.9rem;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: 0.45rem;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(12px);
+      padding: 0.4rem 0.7rem;
+      border-radius: 999px;
+      box-shadow: var(--shadow);
+      z-index: 40;
+    }
+
+    .ctrl-btn {
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--text-soft);
+      font-size: 0.82rem;
+      font-weight: 600;
+      padding: 0.34rem 0.68rem;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .ctrl-btn:hover {
+      background: rgba(56, 189, 248, 0.14);
+      color: var(--text);
+      border-color: var(--border-accent);
+    }
+
+    .ctrl-btn.active {
+      background: var(--accent);
+      color: #0b1120;
+    }
+
+    .slide-counter {
+      font-size: 0.82rem;
+      font-weight: 700;
+      color: var(--text);
+      padding: 0 0.55rem;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .ctrl-sep {
+      width: 1px;
+      height: 18px;
+      background: var(--border);
+    }
+
+    /* Cajón de notas del orador (tecla N) */
+    .notes-drawer {
+      position: fixed;
+      left: 1.5rem;
+      right: 1.5rem;
+      bottom: 4.3rem;
+      max-width: 980px;
+      margin: 0 auto;
+      background: var(--bg-elev);
+      border: 1px solid var(--border-accent);
+      border-radius: 14px;
+      padding: 0.95rem 1.25rem;
+      box-shadow: var(--shadow);
+      z-index: 45;
+      display: none;
+    }
+
+    .notes-drawer.open { display: block; }
+    .notes-title {
+      font-size: 0.75rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--amber);
+      margin-bottom: 0.35rem;
+    }
+    .notes-body {
+      font-size: 0.9rem;
+      line-height: 1.48;
+      color: var(--text-soft);
+    }
+
+    /* Vista de grilla (tecla G) */
+    .overview-modal {
+      position: fixed;
+      inset: 0;
+      background: rgba(11, 17, 32, 0.94);
+      backdrop-filter: blur(8px);
+      z-index: 60;
+      display: none;
+      flex-direction: column;
+      padding: 2rem 2.5rem;
+      overflow-y: auto;
+    }
+
+    .overview-modal.open { display: flex; }
+
+    .overview-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 1.2rem;
+    }
+
+    .overview-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+      gap: 0.9rem;
+    }
+
+    .ov-card {
+      background: #111827;
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      border-radius: 12px;
+      padding: 0.95rem 1rem;
+      cursor: pointer;
+      transition: border-color 0.15s ease, transform 0.15s ease;
+    }
+
+    .ov-card:hover, .ov-card.current {
+      border-color: #38bdf8;
+      transform: translateY(-2px);
+    }
+
+    .ov-num {
+      font-size: 0.74rem;
+      font-weight: 700;
+      color: #38bdf8;
+      margin-bottom: 0.25rem;
+    }
+
+    .ov-title {
+      font-size: 0.92rem;
+      font-weight: 700;
+      color: #f8fafc;
+      line-height: 1.3;
+    }
+
+    /* Lightbox de imágenes */
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.88);
+      z-index: 70;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 1.5rem;
+      cursor: zoom-out;
+    }
+
+    .lightbox.open { display: flex; }
+    .lightbox img {
+      max-width: 95vw;
+      max-height: 92vh;
+      background: #ffffff;
+      border-radius: 10px;
+      padding: 8px;
+    }
+
+    /* Responsive */
+    @media (max-width: 960px) {
+      .slide { padding: 1.4rem 1.2rem 4.4rem; }
+      .grid-2, .grid-3, .grid-12, .grid-21, .hero-meta { grid-template-columns: 1fr; }
+    }
+
+    /* Impresión a PDF (1 diapositiva por hoja apaisada) */
+    @media print {
+      @page { size: landscape; margin: 0.5cm; }
+      html, body { overflow: visible; height: auto; background: #ffffff; color: #0f172a; }
+      .deck { height: auto; overflow: visible; background: none; }
+      .slide {
+        position: static;
+        opacity: 1 !important;
+        pointer-events: auto;
+        transform: none !important;
+        page-break-after: always;
+        break-after: page;
+        padding: 1rem;
+        min-height: 96vh;
+      }
+      .controls, .progress-track, .notes-drawer, .overview-modal, .lightbox { display: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="progress-track"><div class="progress-bar" id="progressBar"></div></div>
+
+  <main class="deck" id="deck">
+
+    <!-- ===================================================================
+         SLIDE 1: PORTADA
+         =================================================================== -->
+    <section class="slide active" data-title="Portada"
+      data-notes="Presentar el proyecto en 30 segundos: somos el Grupo 6 de Física I. Construimos nuestra propia aplicación de análisis de Movimiento Circular General (MCU y MCUV) que realiza el tracking de color HSV directamente en la app, calcula la cinemática y dinámica en Python, y conecta los resultados con un modelo de lenguaje local ejecutado con Ollama.">
+      <div class="slide-inner">
+        <div class="hero-box">
+          <div class="badge-row">
+            <span class="section-pill">Física I · Proyecto Integrador</span>
+            <span class="chip blue">Grupo 6</span>
+            <span class="chip green">Tracking HSV Propio + Interfaz Web + Ollama Local</span>
+          </div>
+          <h1>Agente de Análisis de Movimiento Circular</h1>
+          <p class="hero-sub">
+            Caracterización cinemática y dinámica de <strong>MCU y MCUV</strong> combinando
+            <strong>visión por computadora (tracking HSV)</strong>, un motor físico determinista en Python,
+            <strong>interfaz web en Streamlit</strong> y un <strong>LLM local con Ollama</strong>.
+          </p>
+          <div class="badge-row">
+            <span class="chip">OpenCV · HSV Sub-píxel</span>
+            <span class="chip">Kåsa + Savitzky-Golay</span>
+            <span class="chip">Fuerzas y DCL</span>
+            <span class="chip">Streamlit UI</span>
+            <span class="chip">Ollama (llama3.2:3b)</span>
+          </div>
+          <div class="hero-meta">
+            <div>
+              <div class="meta-label">Equipo — Grupo 6</div>
+              <div class="meta-val">Gregorio Plunkett · Valentino Ilari · Matías Diomedi · Jeremías Guttmann · Agustín Condori · León Álvarez</div>
+            </div>
+            <div>
+              <div class="meta-label">Enfoque del Proyecto</div>
+              <div class="meta-val">Tracking HSV propio en la app · Videos sintéticos y filmaciones reales</div>
+            </div>
+            <div>
+              <div class="meta-label">Seguimiento Docente</div>
+              <div class="meta-val">Ayudante: Cris · Física I<br /><span style="color:var(--text-muted);font-weight:500;">Teclas: ← → navegar · G índice · N notas · T tema claro</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         SLIDE 2: 1. INTRODUCCIÓN Y ALCANCE
+         =================================================================== -->
+    <section class="slide" data-title="1. Introducción y Alcance"
+      data-notes="Marcar el hilo conductor: arrancamos definiendo el fenómeno físico asignado (Movimiento Circular General, no solo uniforme sino también variado) y explicamos por qué usamos DOS fuentes de datos: videos sintéticos para validar con error conocido antes de tocar filmaciones reales, y filmaciones reales como el torno cerámico para enfrentar ruido, oclusión y variación de velocidad angular.">
+      <div class="slide-inner">
+        <div class="slide-header">
+          <div>
+            <span class="section-pill">1 · Introducción y Alcance</span>
+            <h2 style="margin-top:0.35rem;">Movimiento Circular General y Fuentes de Datos</h2>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card accent-top">
+            <h3>Tema Asignado: Movimiento Circular General</h3>
+            <ul>
+              <li>Estudio de partículas que describen una circunferencia de radio constante <span class="eq">R</span> respecto a un centro fijo.</li>
+              <li>Abarca tanto el <strong>Movimiento Circular Uniforme (MCU)</strong> (<span class="eq">ω = cte, a<sub>T</sub> = 0</span>) como el <strong>Variado (MCUV)</strong> (<span class="eq">α ≠ 0, a<sub>T</sub> ≠ 0</span>).</li>
+              <li><strong>Desafío experimental:</strong> realizar el tracking automáticamente desde nuestra app, obtener derivadas limpias, inferir fuerzas con incertezas y validar contra valores de referencia conocidos.</li>
+            </ul>
+          </div>
+
+          <div class="card green-top">
+            <h3>Dos Fuentes de Datos Complementarias</h3>
+            <ul>
+              <li><strong>Videos sintéticos (Ground Truth exacto):</strong> generados por código (<code>generate_synthetic_video.py</code>) con <span class="eq">R, ω, α</span> y ruido conocidos. Permiten auditar el pipeline sin sesgos de cámara.</li>
+              <li><strong>Filmaciones reales (Laboratorio):</strong> grabaciones reales (ej. <em>Torno cerámico</em>) con marcador de alto contraste y patrón métrico, sujetas a iluminación, oclusiones y desaceleración real.</li>
+              <li><strong>Validación cuantitativa:</strong> contraste directo contra los parámetros teóricos exactos (ground truth) y chequeo físico interno (<span class="eq">a<sub>n</sub></span> derivada vs. <span class="eq">ω²R</span>).</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="card soft">
+          <h3>Flujo Integrado: del Video al Análisis Físico</h3>
+          <div class="diagram-wrap" style="padding:0.45rem;">
+            <svg viewBox="0 0 1120 110" xmlns="http://www.w3.org/2000/svg">
+              <defs>
+                <marker id="arr1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+                  <path d="M0,1 L9,5 L0,9 z" fill="#38bdf8" />
+                </marker>
+              </defs>
+              <!-- Box 1 -->
+              <rect x="10" y="18" width="195" height="72" rx="12" fill="rgba(56,189,248,0.12)" stroke="#38bdf8" stroke-width="1.6"/>
+              <text x="107" y="46" text-anchor="middle" fill="#38bdf8" font-size="14" font-weight="700">1. Video + Patrón</text>
+              <text x="107" y="68" text-anchor="middle" fill="#94a3b8" font-size="12">Sintético o Real (.mp4)</text>
+              <line x1="205" y1="54" x2="236" y2="54" stroke="#38bdf8" stroke-width="2" marker-end="url(#arr1)"/>
+
+              <!-- Box 2 -->
+              <rect x="242" y="18" width="195" height="72" rx="12" fill="rgba(251,191,36,0.12)" stroke="#fbbf24" stroke-width="1.6"/>
+              <text x="339" y="46" text-anchor="middle" fill="#fbbf24" font-size="14" font-weight="700">2. Tracking HSV</text>
+              <text x="339" y="68" text-anchor="middle" fill="#94a3b8" font-size="12">Segmentación + Centroide</text>
+              <line x1="437" y1="54" x2="468" y2="54" stroke="#38bdf8" stroke-width="2" marker-end="url(#arr1)"/>
+
+              <!-- Box 3 -->
+              <rect x="474" y="18" width="215" height="72" rx="12" fill="rgba(52,211,153,0.12)" stroke="#34d399" stroke-width="1.6"/>
+              <text x="581" y="46" text-anchor="middle" fill="#34d399" font-size="14" font-weight="700">3. Cálculos Físicos</text>
+              <text x="581" y="68" text-anchor="middle" fill="#94a3b8" font-size="12">Kåsa · Savitzky-Golay · Dinámica</text>
+              <line x1="689" y1="54" x2="720" y2="54" stroke="#38bdf8" stroke-width="2" marker-end="url(#arr1)"/>
+
+              <!-- Box 4 -->
+              <rect x="726" y="18" width="180" height="72" rx="12" fill="rgba(192,132,252,0.12)" stroke="#c084fc" stroke-width="1.6"/>
+              <text x="816" y="46" text-anchor="middle" fill="#c084fc" font-size="14" font-weight="700">4. Validación</text>
+              <text x="816" y="68" text-anchor="middle" fill="#94a3b8" font-size="12">aₙ vs ω²R · Teórico</text>
+              <line x1="906" y1="54" x2="937" y2="54" stroke="#38bdf8" stroke-width="2" marker-end="url(#arr1)"/>
+
+              <!-- Box 5 -->
+              <rect x="943" y="18" width="167" height="72" rx="12" fill="rgba(129,140,248,0.15)" stroke="#818cf8" stroke-width="1.6"/>
+              <text x="1026" y="46" text-anchor="middle" fill="#818cf8" font-size="14" font-weight="700">5. UI + Ollama</text>
+              <text x="1026" y="68" text-anchor="middle" fill="#94a3b8" font-size="12">Informe y Chat Local</text>
+            </svg>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         SLIDE 3: 2. MARCO TEÓRICO — ECUACIONES FUNDAMENTALES
+         =================================================================== -->
+    <section class="slide" data-title="2. Marco Teórico: Cinemática y Dinámica"
+      data-notes="Enfatizar la distinción entre velocidad lineal v y angular omega, y por qué la aceleración en movimiento circular NUNCA es nula incluso cuando el módulo de la velocidad es constante (siempre existe a_n cambiando la dirección de v). Destacar la descomposición intrínseca de Newton: suma F_T = m*a_T y suma F_n = m*a_n, que es exactamente la base móvil (u_t, u_n) que programamos en src/kinematics.py y src/dynamics.py.">
+      <div class="slide-inner">
+        <div class="slide-header">
+          <div>
+            <span class="section-pill">2 · Marco Teórico y Caracterización Física</span>
+            <h2 style="margin-top:0.35rem;">Ecuaciones Fundamentales en Base Intrínseca</h2>
+          </div>
+        </div>
+
+        <div class="grid-12">
+          <div style="display:flex;flex-direction:column;gap:0.9rem;">
+            <div class="card accent-top">
+              <h3>Segunda Ley de Newton en Componentes Intrínsecas</h3>
+              <div class="eq-box" style="margin:0.3rem 0;">
+                <span>&sum; <span class="vec">F</span> = m<span class="vec">a</span> = <span class="vec">R</span></span>
+              </div>
+              <div class="grid-2" style="gap:0.7rem;">
+                <div class="eq-box amber" style="font-size:1.1rem;">
+                  <span>&sum; F<sub>T</sub> = m a<sub>T</sub></span>
+                </div>
+                <div class="eq-box red" style="font-size:1.1rem;">
+                  <span>&sum; F<sub>n</sub> = m a<sub>n</sub></span>
+                </div>
+              </div>
+              <ul style="margin-top:0.3rem;">
+                <li><strong>Dirección tangencial (<span class="hat">u</span><sub>T</sub>):</strong> modifica el <strong>módulo</strong> de la velocidad (<span class="eq">a<sub>T</sub> = d|v|/dt = αR</span>).</li>
+                <li><strong>Dirección normal / centrípeta (<span class="hat">u</span><sub>n</sub>):</strong> apunta siempre al centro y modifica la <strong>dirección</strong> de <span class="vec">v</span> (<span class="eq">a<sub>n</sub> = v²/R = ω²R</span>).</li>
+              </ul>
+            </div>
+
+            <div class="card soft">
+              <h3>Vínculo Cinemático Lineal ↔ Angular</h3>
+              <div class="grid-2" style="gap:0.6rem;">
+                <div>
+                  <ul>
+                    <li><strong>Velocidad lineal:</strong> <span class="eq">v = ω R</span> (<span class="eq"><span class="vec">v</span> = <span class="vec">ω</span> &times; <span class="vec">r</span></span>)</li>
+                    <li><strong>MCU (<span class="eq">α = 0</span>):</strong> <span class="eq">θ(t) = θ<sub>0</sub> + ωt</span></li>
+                  </ul>
+                </div>
+                <div>
+                  <ul>
+                    <li><strong>Aceleración total:</strong> <span class="eq">|<span class="vec">a</span>| = &radic;(a<sub>T</sub>² + a<sub>n</sub>²)</span></li>
+                    <li><strong>MCUV (<span class="eq">α = cte</span>):</strong> <span class="eq">θ(t) = θ<sub>0</sub> + ω<sub>0</sub>t + ½αt²</span></li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- SVG Base Intrínseca -->
+          <div class="diagram-wrap">
+            <svg viewBox="0 0 420 380" xmlns="http://www.w3.org/2000/svg">
+              <defs>
+                <marker id="aGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M0,1 L9,5 L0,9 z" fill="#34d399"/></marker>
+                <marker id="aRed" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M0,1 L9,5 L0,9 z" fill="#fb7185"/></marker>
+                <marker id="aAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M0,1 L9,5 L0,9 z" fill="#fbbf24"/></marker>
+                <marker id="aPurple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M0,1 L9,5 L0,9 z" fill="#c084fc"/></marker>
+                <marker id="aBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,1 L9,5 L0,9 z" fill="#38bdf8"/></marker>
+              </defs>
+              <!-- Ejes x, y -->
+              <line x1="40" y1="210" x2="390" y2="210" stroke="rgba(148,163,184,0.35)" stroke-dasharray="4 4"/>
+              <line x1="200" y1="355" x2="200" y2="30" stroke="rgba(148,163,184,0.35)" stroke-dasharray="4 4"/>
+              <text x="382" y="228" fill="#94a3b8" font-size="13">x</text>
+              <text x="208" y="42" fill="#94a3b8" font-size="13">y</text>
+
+              <!-- Trayectoria circular -->
+              <circle cx="200" cy="210" r="128" fill="none" stroke="#38bdf8" stroke-width="2" stroke-dasharray="6 5" opacity="0.7"/>
+              <!-- Centro O -->
+              <circle cx="200" cy="210" r="4.5" fill="#38bdf8"/>
+              <text x="184" y="228" fill="#38bdf8" font-size="14" font-weight="700">O</text>
+
+              <!-- Punto P a theta = 38°: x = 200 + 128*cos(38)=300.9, y = 210 - 128*sin(38)=131.2 -->
+              <!-- Vector posición r -->
+              <line x1="200" y1="210" x2="296" y2="135" stroke="#38bdf8" stroke-width="2.2" marker-end="url(#aBlue)"/>
+              <text x="255" y="190" fill="#38bdf8" font-size="14" font-weight="700">R</text>
+              <!-- Arco theta -->
+              <path d="M 244 210 A 44 44 0 0 0 234 183" fill="none" stroke="#94a3b8" stroke-width="1.6"/>
+              <text x="248" y="201" fill="#cbd5e1" font-size="13">θ</text>
+
+              <!-- Sentido de giro omega -->
+              <path d="M 110 120 A 128 128 0 0 0 78 175" fill="none" stroke="#34d399" stroke-width="2" marker-end="url(#aGreen)"/>
+              <text x="72" y="135" fill="#34d399" font-size="14" font-weight="700">ω</text>
+
+              <!-- u_t (tangente, (-sin38, -cos38) en pantalla = (-0.616, -0.788)) -->
+              <!-- Vector v (verde) -->
+              <line x1="301" y1="131" x2="245" y2="59" stroke="#34d399" stroke-width="3.2" marker-end="url(#aGreen)"/>
+              <text x="228" y="54" fill="#34d399" font-size="15" font-weight="700">v⃗, ûₜ</text>
+
+              <!-- Vector a_T (ámbar, paralelo a v) -->
+              <line x1="301" y1="131" x2="269" y2="90" stroke="#fbbf24" stroke-width="3.5" marker-end="url(#aAmber)"/>
+              <text x="284" y="88" fill="#fbbf24" font-size="14" font-weight="700">a⃗ₜ</text>
+
+              <!-- Vector a_n (rojo, hacia O: (-0.788, +0.616)) -->
+              <line x1="301" y1="131" x2="225" y2="190" stroke="#fb7185" stroke-width="3.5" marker-end="url(#aRed)"/>
+              <text x="200" y="176" fill="#fb7185" font-size="14" font-weight="700">a⃗ₙ, ûₙ</text>
+
+              <!-- Paralelogramo + a total (violeta) -->
+              <line x1="269" y1="90" x2="193" y2="149" stroke="#c084fc" stroke-width="1.3" stroke-dasharray="4 3"/>
+              <line x1="225" y1="190" x2="193" y2="149" stroke="#c084fc" stroke-width="1.3" stroke-dasharray="4 3"/>
+              <line x1="301" y1="131" x2="196" y2="147" stroke="#c084fc" stroke-width="3.2" marker-end="url(#aPurple)"/>
+              <text x="150" y="145" fill="#c084fc" font-size="15" font-weight="700">a⃗ total</text>
+
+              <!-- Partícula -->
+              <circle cx="301" cy="131" r="7.5" fill="#f8fafc" stroke="#0b1120" stroke-width="2.5"/>
+              <text x="315" y="135" fill="#f8fafc" font-size="13" font-weight="700">m</text>
+            </svg>
+            <span class="diagram-caption">Base intrínseca móvil (ûₜ, ûₙ): en MCU a⃗ₜ = 0 y a⃗ = a⃗ₙ; en MCUV a⃗ₜ ≠ 0 inclina la aceleración total.</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         SLIDE 4: 2. DCL COMPARATIVO — DISCO GIRATORIO (MCU vs MCUV)
+         =================================================================== -->
+    <section class="slide" data-title="2. DCL Disco Giratorio: MCU vs MCUV"
+      data-notes="Esta diapositiva es clave para Física I y para el experimento del torno cerámico: primero mostramos la vista de perfil (eje vertical en equilibrio: N = mg, no hay aceleración vertical). Luego en la vista superior comparamos explícitamente MCU (a_T = 0, el rozamiento estático apunta estrictamente al centro) frente a MCUV (a_T distinto de 0, el rozamiento estático debe proveer ADEMÁS la componente tangencial para acelerar o frenar el cuerpo). Remarcar que el rozamiento es ESTÁTICO mientras no deslice, con límite F_roz <= mu_e * N.">
+      <div class="slide-inner">
+        <div class="slide-header">
+          <div>
+            <span class="section-pill">2 · Marco Teórico — Análisis con DCL</span>
+            <h2 style="margin-top:0.35rem;">Disco Giratorio Horizontal: Contraste MCU (<span class="eq">a<sub>T</sub>=0</span>) vs. MCUV (<span class="eq">a<sub>T</sub>≠0</span>)</h2>
+          </div>
+        </div>
+
+        <div class="grid-3">
+          <!-- Vista de Perfil -->
+          <div class="card accent-top">
+            <h3>Vista de Perfil (Eje Vertical)</h3>
+            <div class="diagram-wrap">
+              <svg viewBox="0 0 320 250" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <marker id="pBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,1 L9,5 L0,9 z" fill="#38bdf8"/></marker>
+                  <marker id="pRed" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,1 L9,5 L0,9 z" fill="#fb7185"/></marker>
+                  <marker id="pAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,1 L9,5 L0,9 z" fill="#fbbf24"/></marker>
+                </defs>
+                <!-- Eje de rotación -->
+                <line x1="90" y1="25" x2="90" y2="230" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="5 4"/>
+                <path d="M 70 46 C 70 36, 110 36, 110 46" fill="none" stroke="#34d399" stroke-width="2" marker-end="url(#pBlue)"/>
+                <text x="116" y="47" fill="#34d399" font-size="13" font-weight="700">ω</text>
+                <!-- Disco de perfil -->
+                <rect x="25" y="148" width="270" height="14" rx="4" fill="#334155" stroke="#64748b" stroke-width="1.5"/>
+                <rect x="83" y="162" width="14" height="58" fill="#475569"/>
+                <!-- Cota R -->
+                <line x1="90" y1="178" x2="225" y2="178" stroke="#94a3b8" stroke-width="1.2"/>
+                <text x="155" y="195" fill="#cbd5e1" font-size="13" font-weight="700">R</text>
+                <!-- Bloque m -->
+                <rect x="207" y="122" width="36" height="26" rx="4" fill="#1e293b" stroke="#f8fafc" stroke-width="2"/>
+                <text x="225" y="140" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="700">m</text>
+                <!-- Normal N -->
+                <line x1="225" y1="122" x2="225" y2="54" stroke="#38bdf8" stroke-width="3" marker-end="url(#pBlue)"/>
+                <text x="235" y="72" fill="#38bdf8" font-size="15" font-weight="700">N⃗</text>
+                <!-- Peso mg -->
+                <line x1="225" y1="148" x2="225" y2="216" stroke="#cbd5e1" stroke-width="3" marker-end="url(#pRed)"/>
+                <text x="236" y="212" fill="#cbd5e1" font-size="15" font-weight="700">mg⃗</text>
+                <!-- F_roz,n hacia el eje -->
+                <line x1="207" y1="144" x2="144" y2="144" stroke="#fb7185" stroke-width="3" marker-end="url(#pRed)"/>
+                <text x="130" y="135" fill="#fb7185" font-size="13" font-weight="700">F⃗ᵣₒz,ₙ</text>
+              </svg>
+            </div>
+            <div class="eq-box" style="font-size:1.05rem;">
+              <span>&sum; F<sub>z</sub> = N &minus; mg = 0 &rArr; N = mg</span>
+            </div>
+            <p style="font-size:0.86rem;">En el plano horizontal, el peso y la normal se equilibran; <strong>la fricción estática</strong> provee la aceleración en el plano.</p>
+          </div>
+
+          <!-- Vista Superior MCU -->
+          <div class="card green-top">
+            <h3 style="color:var(--green);">Vista Superior: MCU (<span class="eq">a<sub>T</sub> = 0</span>)</h3>
+            <div class="diagram-wrap">
+              <svg viewBox="0 0 320 250" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <marker id="mGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,1 L9,5 L0,9 z" fill="#34d399"/></marker>
+                  <marker id="mRed" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,1 L9,5 L0,9 z" fill="#fb7185"/></marker>
+                </defs>
+                <!-- Disco superior -->
+                <circle cx="160" cy="128" r="105" fill="rgba(52,211,153,0.06)" stroke="#475569" stroke-width="2"/>
+                <circle cx="160" cy="128" r="78" fill="none" stroke="#34d399" stroke-width="1.5" stroke-dasharray="5 4" opacity="0.6"/>
+                <circle cx="160" cy="128" r="4" fill="#38bdf8"/>
+                <text x="148" y="146" fill="#38bdf8" font-size="13" font-weight="700">O</text>
+                <!-- Bloque en 0° (238, 128) -->
+                <rect x="228" y="118" width="20" height="20" rx="3" fill="#f8fafc" stroke="#0b1120" stroke-width="2"/>
+                <!-- Velocidad v arriba -->
+                <line x1="238" y1="118" x2="238" y2="55" stroke="#34d399" stroke-width="3" marker-end="url(#mGreen)"/>
+                <text x="247" y="72" fill="#34d399" font-size="14" font-weight="700">v⃗ (cte)</text>
+                <!-- F_roz puramente radial -->
+                <line x1="228" y1="128" x2="176" y2="128" stroke="#fb7185" stroke-width="3.5" marker-end="url(#mRed)"/>
+                <text x="167" y="115" fill="#fb7185" font-size="13" font-weight="700">F⃗ᵣₒz = F⃗ᵣₒz,ₙ</text>
+                <!-- Etiqueta ω=cte -->
+                <text x="64" y="42" fill="#34d399" font-size="13" font-weight="700">ω = cte · α = 0</text>
+              </svg>
+            </div>
+            <div class="eq-box green" style="font-size:0.98rem;">
+              <span>F<sub>roz,T</sub> = 0 &nbsp;|&nbsp; F<sub>roz,n</sub> = mω²R &le; μ<sub>e</sub>N</span>
+            </div>
+            <p style="font-size:0.86rem;">Rozamiento <strong>estrictamente radial</strong> hacia el centro. Sin componente tangencial.</p>
+          </div>
+
+          <!-- Vista Superior MCUV -->
+          <div class="card amber-top">
+            <h3 style="color:var(--amber);">Vista Superior: MCUV (<span class="eq">a<sub>T</sub> ≠ 0</span>)</h3>
+            <div class="diagram-wrap">
+              <svg viewBox="0 0 320 250" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <marker id="vGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,1 L9,5 L0,9 z" fill="#34d399"/></marker>
+                  <marker id="vRed" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,1 L9,5 L0,9 z" fill="#fb7185"/></marker>
+                  <marker id="vAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,1 L9,5 L0,9 z" fill="#fbbf24"/></marker>
+                  <marker id="vPurple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,1 L9,5 L0,9 z" fill="#c084fc"/></marker>
+                </defs>
+                <!-- Disco superior -->
+                <circle cx="160" cy="128" r="105" fill="rgba(251,191,36,0.06)" stroke="#475569" stroke-width="2"/>
+                <circle cx="160" cy="128" r="78" fill="none" stroke="#fbbf24" stroke-width="1.5" stroke-dasharray="5 4" opacity="0.6"/>
+                <circle cx="160" cy="128" r="4" fill="#38bdf8"/>
+                <text x="148" y="146" fill="#38bdf8" font-size="13" font-weight="700">O</text>
+                <!-- Bloque en (238, 128) -->
+                <rect x="228" y="118" width="20" height="20" rx="3" fill="#f8fafc" stroke="#0b1120" stroke-width="2"/>
+                <!-- Velocidad v -->
+                <line x1="244" y1="118" x2="244" y2="54" stroke="#34d399" stroke-width="2.4" marker-end="url(#vGreen)" opacity="0.75"/>
+                <text x="252" y="64" fill="#34d399" font-size="13" font-weight="700">v⃗</text>
+                <!-- F_roz,T tangencial -->
+                <line x1="234" y1="118" x2="234" y2="70" stroke="#fbbf24" stroke-width="3.2" marker-end="url(#vAmber)"/>
+                <text x="190" y="72" fill="#fbbf24" font-size="13" font-weight="700">F⃗ᵣₒz,ₜ</text>
+                <!-- F_roz,n radial -->
+                <line x1="228" y1="128" x2="176" y2="128" stroke="#fb7185" stroke-width="3.2" marker-end="url(#vRed)"/>
+                <text x="172" y="148" fill="#fb7185" font-size="13" font-weight="700">F⃗ᵣₒz,ₙ</text>
+                <!-- Paralelogramo + F_roz total -->
+                <line x1="176" y1="128" x2="176" y2="70" stroke="#c084fc" stroke-width="1.2" stroke-dasharray="3 3"/>
+                <line x1="234" y1="70" x2="176" y2="70" stroke="#c084fc" stroke-width="1.2" stroke-dasharray="3 3"/>
+                <line x1="229" y1="120" x2="179" y2="74" stroke="#c084fc" stroke-width="3.4" marker-end="url(#vPurple)"/>
+                <text x="128" y="68" fill="#c084fc" font-size="13" font-weight="700">F⃗ᵣₒz total</text>
+                <text x="64" y="42" fill="#fbbf24" font-size="13" font-weight="700">α ≠ 0 (acelera / frena)</text>
+              </svg>
+            </div>
+            <div class="eq-box amber" style="font-size:0.94rem;">
+              <span>|F<sub>roz</sub>| = m&radic;((ω²R)² + (αR)²) &le; μ<sub>e</sub>N</span>
+            </div>
+            <p style="font-size:0.86rem;">Aparece <strong>F<sub>roz,T</sub> = mαR</strong> (en sentido de <span class="vec">v</span> si acelera, opuesta si frena). El deslizamiento ocurre antes que en MCU.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         SLIDE 5: 2. OTROS SISTEMAS REPRESENTATIVOS
+         =================================================================== -->
+    <section class="slide" data-title="2. Otros Sistemas Representativos"
+      data-notes="Mostramos que la misma formulación (suma F_n = m*a_n, suma F_T = m*a_T) gobierna sistemas físicos distintos según qué agente físico provee la fuerza centrípeta. Damos mayor peso al sistema masa-resorte y al movimiento circular vertical (este último está directamente soportado en nuestro código como circular_vertical). El péndulo cónico se menciona brevemente como cierre teórico general, aclarando que no se filmó en laboratorio.">
+      <div class="slide-inner">
+        <div class="slide-header">
+          <div>
+            <span class="section-pill">2 · Marco Teórico — Generalización Dinámica</span>
+            <h2 style="margin-top:0.35rem;">Otros Sistemas de Movimiento Circular</h2>
+          </div>
+        </div>
+
+        <div class="grid-3">
+          <!-- Sistema 1: Masa-Resorte -->
+          <div class="card accent-top">
+            <h3>1. Masa–Resorte en Rotación</h3>
+            <div class="diagram-wrap">
+              <svg viewBox="0 0 300 200" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <marker id="sRed" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,1 L9,5 L0,9 z" fill="#fb7185"/></marker>
+                  <marker id="sBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,1 L9,5 L0,9 z" fill="#38bdf8"/></marker>
+                </defs>
+                <!-- Mesa -->
+                <rect x="20" y="138" width="260" height="12" rx="3" fill="#334155"/>
+                <!-- Eje -->
+                <line x1="65" y1="30" x2="65" y2="178" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="4 4"/>
+                <circle cx="65" cy="122" r="5" fill="#38bdf8"/>
+                <!-- Resorte (zigzag) -->
+                <polyline points="70,122 86,122 93,110 105,134 117,110 129,134 141,110 153,134 165,110 174,122 195,122"
+                          fill="none" stroke="#fbbf24" stroke-width="2.4" stroke-linejoin="round"/>
+                <!-- Bloque -->
+                <rect x="195" y="106" width="34" height="32" rx="4" fill="#1e293b" stroke="#f8fafc" stroke-width="2"/>
+                <text x="212" y="127" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="700">m</text>
+                <!-- Fe -->
+                <line x1="195" y1="115" x2="145" y2="115" stroke="#fb7185" stroke-width="3" marker-end="url(#sRed)"/>
+                <text x="128" y="96" fill="#fb7185" font-size="13" font-weight="700">F⃗ₑ = kΔx</text>
+                <!-- N y mg -->
+                <line x1="212" y1="106" x2="212" y2="55" stroke="#38bdf8" stroke-width="2.5" marker-end="url(#sBlue)"/>
+                <text x="220" y="68" fill="#38bdf8" font-size="13" font-weight="700">N⃗</text>
+                <line x1="212" y1="138" x2="212" y2="184" stroke="#cbd5e1" stroke-width="2.5" marker-end="url(#sRed)"/>
+                <text x="220" y="182" fill="#cbd5e1" font-size="13" font-weight="700">mg⃗</text>
+                <text x="72" y="168" fill="#94a3b8" font-size="12">R = L₀ + Δx</text>
+              </svg>
+            </div>
+            <div class="eq-box" style="font-size:0.96rem;">
+              <span>k&Delta;x = mω²(L<sub>0</sub> + &Delta;x)</span>
+            </div>
+            <p style="font-size:0.86rem;">La fuerza elástica provee la aceleración centrípeta. Al aumentar <span class="eq">ω</span>, el radio de equilibrio crece dinámicamente.</p>
+          </div>
+
+          <!-- Sistema 2: Circular Vertical -->
+          <div class="card red-top">
+            <h3 style="color:var(--red);">2. Trayectoria Circular Vertical</h3>
+            <div class="diagram-wrap">
+              <svg viewBox="0 0 300 200" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <marker id="lBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0,1 L9,5 L0,9 z" fill="#38bdf8"/></marker>
+                  <marker id="lRed" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0,1 L9,5 L0,9 z" fill="#fb7185"/></marker>
+                  <marker id="lGray" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0,1 L9,5 L0,9 z" fill="#cbd5e1"/></marker>
+                </defs>
+                <!-- Riel circular -->
+                <circle cx="150" cy="100" r="74" fill="none" stroke="#64748b" stroke-width="4"/>
+                <circle cx="150" cy="100" r="3" fill="#38bdf8"/>
+                <!-- Punto superior -->
+                <circle cx="150" cy="26" r="6" fill="#f8fafc" stroke="#0b1120" stroke-width="2"/>
+                <line x1="145" y1="32" x2="145" y2="70" stroke="#38bdf8" stroke-width="2.6" marker-end="url(#lBlue)"/>
+                <text x="108" y="64" fill="#38bdf8" font-size="12" font-weight="700">N⃗ₛᵤₚ</text>
+                <line x1="156" y1="32" x2="156" y2="76" stroke="#cbd5e1" stroke-width="2.6" marker-end="url(#lGray)"/>
+                <text x="163" y="68" fill="#cbd5e1" font-size="12" font-weight="700">mg⃗</text>
+                <!-- Punto inferior -->
+                <circle cx="150" cy="174" r="6" fill="#f8fafc" stroke="#0b1120" stroke-width="2"/>
+                <line x1="145" y1="168" x2="145" y2="118" stroke="#38bdf8" stroke-width="2.8" marker-end="url(#lBlue)"/>
+                <text x="108" y="138" fill="#38bdf8" font-size="12" font-weight="700">N⃗ᵢₙf</text>
+                <line x1="156" y1="178" x2="156" y2="198" stroke="#cbd5e1" stroke-width="2.4" marker-end="url(#lGray)"/>
+                <text x="164" y="195" fill="#cbd5e1" font-size="12" font-weight="700">mg⃗</text>
+              </svg>
+            </div>
+            <div class="eq-box red" style="font-size:0.9rem;">
+              <span>Inf: N &minus; mg = mv²/R &nbsp;|&nbsp; Sup: N + mg = mv²/R</span>
+            </div>
+            <p style="font-size:0.86rem;">El peso varía <span class="eq">v</span> (<span class="eq">a<sub>T</sub> ≠ 0</span>) y la normal cambia con <span class="eq">θ</span>. Sin despegue si <span class="eq">N<sub>sup</sub> &ge; 0 &rArr; v<sub>min</sub> = &radic;(gR)</span>. <em>Implementado en</em> <code>circular_vertical</code>.</p>
+          </div>
+
+          <!-- Sistema 3: Péndulo Cónico (breve, teórico) -->
+          <div class="card soft">
+            <h3 style="color:var(--text-muted);">3. Referencia Teórica: Péndulo Cónico</h3>
+            <div class="diagram-wrap">
+              <svg viewBox="0 0 300 200" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <marker id="cBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0,1 L9,5 L0,9 z" fill="#38bdf8"/></marker>
+                  <marker id="cGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0,1 L9,5 L0,9 z" fill="#34d399"/></marker>
+                  <marker id="cGray" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto"><path d="M0,1 L9,5 L0,9 z" fill="#cbd5e1"/></marker>
+                </defs>
+                <!-- Soporte -->
+                <line x1="110" y1="20" x2="190" y2="20" stroke="#64748b" stroke-width="3"/>
+                <line x1="150" y1="20" x2="150" y2="152" stroke="#94a3b8" stroke-width="1.3" stroke-dasharray="4 4"/>
+                <!-- Elipse de trayectoria -->
+                <ellipse cx="150" cy="144" rx="70" ry="18" fill="none" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="4 3" opacity="0.65"/>
+                <!-- Hilo -->
+                <line x1="150" y1="20" x2="220" y2="144" stroke="#cbd5e1" stroke-width="2"/>
+                <text x="160" y="64" fill="#cbd5e1" font-size="12">θ</text>
+                <!-- Tensión T -->
+                <line x1="220" y1="144" x2="188" y2="87" stroke="#38bdf8" stroke-width="3" marker-end="url(#cBlue)"/>
+                <text x="198" y="88" fill="#38bdf8" font-size="13" font-weight="700">T⃗</text>
+                <!-- Peso mg -->
+                <line x1="220" y1="144" x2="220" y2="192" stroke="#cbd5e1" stroke-width="2.4" marker-end="url(#cGray)"/>
+                <text x="228" y="190" fill="#cbd5e1" font-size="12" font-weight="700">mg⃗</text>
+                <!-- Velocidad v -->
+                <line x1="220" y1="144" x2="255" y2="132" stroke="#34d399" stroke-width="2.4" marker-end="url(#cGreen)"/>
+                <text x="257" y="130" fill="#34d399" font-size="12" font-weight="700">v⃗</text>
+                <circle cx="220" cy="144" r="6" fill="#f8fafc" stroke="#0b1120" stroke-width="2"/>
+              </svg>
+            </div>
+            <div class="eq-box" style="font-size:0.9rem;border-color:var(--border);border-left-color:var(--text-muted);">
+              <span>T cosθ = mg &nbsp;|&nbsp; T senθ = mω²R</span>
+            </div>
+            <p style="font-size:0.84rem;color:var(--text-muted);">Mención conceptual para completitud del marco teórico (no se realizó filmación 3D en laboratorio; el enfoque experimental se centró en trayectorias planares).</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         SLIDE 6: 3. ARMADO TECNOLÓGICO — ARQUITECTURA GENERAL
+         =================================================================== -->
+    <section class="slide" data-title="3. Arquitectura Tecnológica"
+      data-notes="Explicar cómo está organizado el repositorio real siguiendo el principio 'Anti-Choclo' de la cátedra: modular, sin cajas negras, donde el 100% de los cálculos físicos (Kåsa, Savitzky-Golay, derivadas, fuerzas e incertezas) ocurre en Python determinista. La capa de IA (Ollama) recibe únicamente el contrato normalizado ReportContext para redactar e interpretar sin inventar números.">
+      <div class="slide-inner">
+        <div class="slide-header">
+          <div>
+            <span class="section-pill">3 · Armado Tecnológico</span>
+            <h2 style="margin-top:0.35rem;">Arquitectura Modular del Sistema (Cero Cajas Negras)</h2>
+          </div>
+        </div>
+
+        <div class="diagram-wrap" style="padding:0.9rem;">
+          <svg viewBox="0 0 1120 275" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <marker id="arw" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+                <path d="M0,1 L9,5 L0,9 z" fill="#38bdf8"/>
+              </marker>
+            </defs>
+
+            <!-- Columna 1: Entrada -->
+            <rect x="14" y="24" width="210" height="225" rx="14" fill="rgba(56,189,248,0.08)" stroke="#38bdf8" stroke-width="1.6"/>
+            <text x="119" y="52" text-anchor="middle" fill="#38bdf8" font-size="14" font-weight="700">ENTRADA DE DATOS</text>
+            <rect x="30" y="70" width="178" height="44" rx="8" fill="#1e293b" stroke="#475569"/>
+            <text x="119" y="89" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">Videos Sintéticos</text>
+            <text x="119" y="105" text-anchor="middle" fill="#94a3b8" font-size="10.5">generate_synthetic_video.py</text>
+            <rect x="30" y="126" width="178" height="44" rx="8" fill="#1e293b" stroke="#475569"/>
+            <text x="119" y="145" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">Filmaciones Reales</text>
+            <text x="119" y="161" text-anchor="middle" fill="#94a3b8" font-size="10.5">.mp4 / .avi / .mov (Torno, etc.)</text>
+            <rect x="30" y="182" width="178" height="44" rx="8" fill="#1e293b" stroke="#475569"/>
+            <text x="119" y="201" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">CSV de Referencia</text>
+            <text x="119" y="217" text-anchor="middle" fill="#94a3b8" font-size="10.5">Ground truth opcional</text>
+
+            <line x1="224" y1="136" x2="262" y2="136" stroke="#38bdf8" stroke-width="2.2" marker-end="url(#arw)"/>
+
+            <!-- Columna 2: Visión y Calibración -->
+            <rect x="268" y="24" width="235" height="225" rx="14" fill="rgba(251,191,36,0.08)" stroke="#fbbf24" stroke-width="1.6"/>
+            <text x="385" y="52" text-anchor="middle" fill="#fbbf24" font-size="14" font-weight="700">VISIÓN &amp; CALIBRACIÓN</text>
+            <rect x="284" y="70" width="203" height="50" rx="8" fill="#1e293b" stroke="#475569"/>
+            <text x="385" y="90" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">src/tracking.py</text>
+            <text x="385" y="108" text-anchor="middle" fill="#94a3b8" font-size="10.5">OpenCV HSV sub-píxel (o YOLO)</text>
+            <rect x="284" y="132" width="203" height="50" rx="8" fill="#1e293b" stroke="#475569"/>
+            <text x="385" y="152" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">src/calibration.py</text>
+            <text x="385" y="170" text-anchor="middle" fill="#94a3b8" font-size="10.5">Escala S ± σₛ · Kåsa · Perspectiva</text>
+            <text x="385" y="214" text-anchor="middle" fill="#fbbf24" font-size="11" font-weight="700">Salida: (t, x, y, σₓ, σᵧ) en SI</text>
+
+            <line x1="503" y1="136" x2="541" y2="136" stroke="#38bdf8" stroke-width="2.2" marker-end="url(#arw)"/>
+
+            <!-- Columna 3: Motor Físico -->
+            <rect x="547" y="24" width="250" height="225" rx="14" fill="rgba(52,211,153,0.08)" stroke="#34d399" stroke-width="1.6"/>
+            <text x="672" y="52" text-anchor="middle" fill="#34d399" font-size="14" font-weight="700">MOTOR FÍSICO (PYTHON)</text>
+            <rect x="563" y="70" width="218" height="48" rx="8" fill="#1e293b" stroke="#475569"/>
+            <text x="672" y="90" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">src/kinematics.py</text>
+            <text x="672" y="106" text-anchor="middle" fill="#94a3b8" font-size="10.5">Savitzky-Golay · Polares · ûₜ, ûₙ · MCU/V</text>
+            <rect x="563" y="128" width="218" height="48" rx="8" fill="#1e293b" stroke="#475569"/>
+            <text x="672" y="148" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">src/dynamics.py</text>
+            <text x="672" y="164" text-anchor="middle" fill="#94a3b8" font-size="10.5">F_neta · Peso · Contacto · μ (N o N/kg)</text>
+            <rect x="563" y="186" width="218" height="48" rx="8" fill="#1e293b" stroke="#475569"/>
+            <text x="672" y="206" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">visualizer.py + comparison.py</text>
+            <text x="672" y="222" text-anchor="middle" fill="#94a3b8" font-size="10.5">Dashboard · DCL PNG · Video H.264 · RMSE</text>
+
+            <line x1="797" y1="136" x2="835" y2="136" stroke="#38bdf8" stroke-width="2.2" marker-end="url(#arw)"/>
+
+            <!-- Columna 4: Contrato + UI + Ollama -->
+            <rect x="841" y="24" width="265" height="225" rx="14" fill="rgba(129,140,248,0.10)" stroke="#818cf8" stroke-width="1.6"/>
+            <text x="973" y="52" text-anchor="middle" fill="#818cf8" font-size="14" font-weight="700">INTERFAZ &amp; AGENTE LOCAL</text>
+            <rect x="857" y="70" width="233" height="46" rx="8" fill="#1e293b" stroke="#c084fc"/>
+            <text x="973" y="89" text-anchor="middle" fill="#c084fc" font-size="12" font-weight="700">src/report_contract.py</text>
+            <text x="973" y="105" text-anchor="middle" fill="#94a3b8" font-size="10.5">ReportContext normalizado + incertezas</text>
+            <rect x="857" y="126" width="233" height="46" rx="8" fill="#1e293b" stroke="#475569"/>
+            <text x="973" y="145" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">frontend/app.py (Streamlit)</text>
+            <text x="973" y="161" text-anchor="middle" fill="#94a3b8" font-size="10.5">Calibración 2 clics · Gráficos · Descargas</text>
+            <rect x="857" y="182" width="233" height="48" rx="8" fill="#1e293b" stroke="#818cf8"/>
+            <text x="973" y="201" text-anchor="middle" fill="#818cf8" font-size="12" font-weight="700">Ollama Local (llama3.2:3b)</text>
+            <text x="973" y="218" text-anchor="middle" fill="#94a3b8" font-size="10.5">POST /api/chat · Síntesis + Chat Q&amp;A</text>
+          </svg>
+        </div>
+
+        <div class="grid-3">
+          <div class="card soft">
+            <strong style="color:var(--accent);">Stack Principal</strong>
+            <p style="font-size:0.87rem;">Python 3.12 · OpenCV · NumPy · SciPy (<code>savgol_filter</code>, <code>curve_fit</code>) · Pandas · Matplotlib · Streamlit · Ollama.</p>
+          </div>
+          <div class="card soft">
+            <strong style="color:var(--green);">Separación de Responsabilidades</strong>
+            <p style="font-size:0.87rem;"><code>src/pipeline.py</code> es reutilizado idénticamente por la interfaz web y los scripts CLI; 100% determinista y cubierto por tests unitarios.</p>
+          </div>
+          <div class="card soft">
+            <strong style="color:var(--purple);">Principio "Anti-Choclo"</strong>
+            <p style="font-size:0.87rem;">Cada ecuación del código replica directamente la física de clase. El LLM interpreta resultados verificados, nunca calcula derivadas ni fuerzas.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         SLIDE 7: 3. TRACKING HSV Y PASO A MAGNITUDES FÍSICAS
+         =================================================================== -->
+    <section class="slide" data-title="3. Tracking HSV y Conversión Física"
+      data-notes="Detallar el corazón de la visión por computadora en src/tracking.py y src/calibration.py. Explicar por qué HSV supera a RGB (independiza color de iluminación), el detalle técnico del rojo circular en OpenCV (dos rangos de Hue), la limpieza morfológica y el centroide sub-píxel por momentos. Luego explicar cómo se pasa de píxeles a metros invirtiendo Y, se ajusta el centro por Kåsa sin marcar el eje a mano, y por qué Savitzky-Golay es imprescindible antes de derivar dos veces.">
+      <div class="slide-inner">
+        <div class="slide-header">
+          <div>
+            <span class="section-pill">3 · Armado Tecnológico — Visión por Computadora</span>
+            <h2 style="margin-top:0.35rem;">Tracking HSV y Transformación de Píxeles a Física</h2>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card amber-top">
+            <h3 style="color:var(--amber);">1. Detección Sub-píxel en Espacio HSV (<code>src/tracking.py</code>)</h3>
+            <ul>
+              <li><strong>¿Por qué HSV y no RGB?</strong> Separa el matiz cromático (<strong>H</strong>ue) de la saturación (<strong>S</strong>) y el brillo (<strong>V</strong>), resistiendo cambios de luz y sombras en el laboratorio.</li>
+              <li><strong>Máscara dual para rojo:</strong> en OpenCV el matiz va de 0 a 179; el rojo envuelve los extremos, por lo que combinamos <code>H ∈ [0,12] ∪ [165,180]</code> (además de presets <code>orange</code>, <code>green</code>, <code>blue</code> y cuentagotas).</li>
+              <li><strong>Limpieza morfológica:</strong> apertura + cierre (<code>MORPH_OPEN/CLOSE</code>, kernel elíptico 5&times;5) eliminan ruido puntual y rellenan huecos.</li>
+              <li><strong>Centroide por momentos:</strong> precisión sub-píxel y estimación automática de incerteza espacial:</li>
+            </ul>
+            <div class="eq-box amber" style="font-size:1.02rem;">
+              <span>c<sub>x</sub> = <span class="frac"><span class="num">m<sub>10</sub></span><span class="den">m<sub>00</sub></span></span></span>
+              <span>c<sub>y</sub> = <span class="frac"><span class="num">m<sub>01</sub></span><span class="den">m<sub>00</sub></span></span></span>
+              <span>σ<sub>px</sub> = max(1.0, 0.15&radic;(A/π))</span>
+            </div>
+          </div>
+
+          <div class="card green-top">
+            <h3 style="color:var(--green);">2. De Píxeles / Frames a Magnitudes Físicas</h3>
+            <ul>
+              <li><strong>Calibración espacial y temporal:</strong> <span class="eq">S = L<sub>px</sub>/L<sub>real</sub></span> (propagando <span class="eq">σ<sub>px</sub></span> y <span class="eq">σ<sub>real</sub></span>) y <span class="eq">t<sub>i</sub> = i / FPS</span>. Inversión del eje vertical:</li>
+            </ul>
+            <div class="eq-box green" style="font-size:1rem;">
+              <span>x = <span class="frac"><span class="num">c<sub>x</sub></span><span class="den">S</span></span></span>
+              <span>y = <span class="frac"><span class="num">H &minus; c<sub>y</sub></span><span class="den">S</span></span></span>
+            </div>
+            <ul>
+              <li><strong>Centro de giro automático (Kåsa):</strong> mínimos cuadrados lineales sobre <span class="eq">x²+y²+Dx+Ey+F=0</span> &rArr; <span class="eq">(x<sub>c</sub>, y<sub>c</sub>, R ± σ<sub>R</sub>)</span>.</li>
+              <li><strong>Chequeo de perspectiva:</strong> exige <span class="eq">r<sub>min</sub>/r<sub>max</sub> &ge; 0.95</span>; si la cámara está inclinada alerta distorsión elíptica.</li>
+              <li><strong>Filtrado Savitzky-Golay (w=15, p=3):</strong> suaviza polinomios locales sin desfasaje antes de derivar <span class="eq">v, a, ω, α</span> y proyectar en <span class="eq">(<span class="hat">u</span><sub>T</sub>, <span class="hat">u</span><sub>n</sub>)</span>.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="callout">
+          <strong>Contraste físico interno automático:</strong> en cada cuadro se compara independientemente la aceleración centrípeta por <strong>doble derivación cartesiana</strong> (<span class="eq">a<sub>n</sub><sup>(deriv)</sup> = <span class="vec">a</span> &middot; <span class="hat">u</span><sub>n</sub></span>) frente a la <strong>expresión cinemática</strong> (<span class="eq">a<sub>n</sub><sup>(cin)</sup> = ω²R</span>), cuantificando la consistencia del pipeline sin necesidad de datos externos.
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         SLIDE 8: 3. INTERFAZ WEB (STREAMLIT) Y MODELO LOCAL (OLLAMA)
+         =================================================================== -->
+    <section class="slide" data-title="3. Interfaz Web y Ollama Local"
+      data-notes="Explicar las otras dos patas tecnológicas del proyecto: primero la interfaz Streamlit (cómo cualquier estudiante puede subir un video, calibrar con 2 clics, muestrear el color con cuentagotas, elegir modelo de contacto y descargar DCL + dashboard + video anotado). Segundo, el mecanismo EXACTO con que Ollama interactúa con los datos: vía HTTP local /api/chat con llama3.2:3b, alimentado por ReportContext + 14 chunks verificables, con salvaguarda estricta anti-alucinación en el informe y reglas de citación en el chat.">
+      <div class="slide-inner">
+        <div class="slide-header">
+          <div>
+            <span class="section-pill">3 · Armado Tecnológico — Interfaz e IA Local</span>
+            <h2 style="margin-top:0.35rem;">Interfaz Web (Streamlit) y Modelo Local (Ollama)</h2>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card accent-top">
+            <h3>Interfaz de Usuario (<code>frontend/app.py</code>)</h3>
+            <ul>
+              <li>Construida en <strong>Streamlit</strong> con 4 pestañas: <em>Analizar video real</em>, <em>Demo sintética interactiva</em>, <em>Guía rápida</em> y <em>Chat con IA</em>.</li>
+              <li><strong>Calibración interactiva en 2 clics</strong> (<code>streamlit-image-coordinates</code>) sobre cualquier cuadro + modo <strong>cuentagotas HSV</strong> con vista previa de máscara y centroide en vivo.</li>
+              <li><strong>Panel físico parametrizable:</strong> movimiento (<code>circular_horizontal</code>, <code>circular_vertical</code>, <code>caida_libre</code>), masa opcional (sin masa reporta en <strong>N/kg</strong>, nunca inventa newtons), modelo de contacto (<code>superficie</code>, <code>hilo</code>, <code>generico</code>) y <span class="eq">μ</span> supuesto.</li>
+              <li><strong>Artefactos descargables:</strong> dashboard cinemático/dinámico, <strong>DCL en PNG</strong>, video anotado H.264 con vectores e informe <code>.md</code>.</li>
+            </ul>
+          </div>
+
+          <div class="card purple-top">
+            <h3 style="color:var(--purple);">Modelo Local Ollama (<code>src/report_generator.py</code>)</h3>
+            <ul>
+              <li><strong>Ejecución 100% local y privada:</strong> servidor HTTP <code>127.0.0.1:11434/api/chat</code> con <code>llama3.2:3b</code> (<code>T = 0.25</code>, <code>num_ctx = 8192</code>, sin envío de datos a la nube).</li>
+              <li><strong>Mecanismo de conexión con los datos (<code>ReportContext</code>):</strong> Python empaqueta las métricas verificadas, incertidumbres, limitaciones y métricas de contraste en un contrato inmutable.</li>
+              <li><strong>En informes:</strong> Python renderiza todas las tablas exactas (<code>render_deterministic_report</code>); Ollama redacta solo 3 oraciones cualitativas con <strong>guardia anti-alucinación</strong> (si inserta dígitos inventados, se descarta).</li>
+              <li><strong>En el chat (modo <code>measurement</code> vs. <code>general</code>):</strong> inyecta las métricas actuales + búsqueda léxica sobre 14 fragmentos documentales (<code>assistant_knowledge.py</code>), exigiendo distinguir fuerzas inferidas de medidas y citar paneles exactos del dashboard.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="card soft" style="padding:0.8rem 1.15rem;">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.8rem;">
+            <span style="font-size:0.88rem;"><strong>Flujo de datos hacia Ollama:</strong> <code>run_pipeline()</code> &rarr; <code>build_report_context()</code> &rarr; <code>_format_context_for_chat()</code> + <code>retrieve_knowledge()</code> &rarr; <code>POST /api/chat</code></span>
+            <span class="chip blue">Privacidad 100% local · Costo $0</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         SLIDE 9: 4. PRUEBAS CON EL AGENTE Y CASO DE CONTRASTE
+         =================================================================== -->
+    <section class="slide" data-title="4. Validación y Caso de Contraste"
+      data-notes="Acá mostramos los números REALES obtenidos corriendo nuestro pipeline sobre data/videos/movimiento_circular_sintetico.mp4 (R=0.25 m, omega=3.50 rad/s, m=0.50 kg, superficie, mu=0.50, ruido 0.8 px). La precisión del motor físico es de décimas de porcentaje. Explicar además el protocolo de contraste del LLM con 3 preguntas: una de lectura directa, una de razonamiento físico (¿desliza el bloque?) y una pregunta límite (pedir posición en un instante puntual t=2.5 s) para auditar honestamente que no alucine.">
+      <div class="slide-inner">
+        <div class="slide-header">
+          <div>
+            <span class="section-pill">4 · Pruebas con el Agente y Validación</span>
+            <h2 style="margin-top:0.35rem;">Caso de Contraste Controlado (Video Sintético vs. Teoría)</h2>
+          </div>
+          <span class="chip green">180 / 180 cuadros (100%) · Perspectiva 0.984 &ge; 0.95</span>
+        </div>
+
+        <div class="card" style="padding:0.85rem 1.05rem;">
+          <div style="font-size:0.85rem;color:var(--text-muted);margin-bottom:0.35rem;">
+            Escenario reproducible: <code>movimiento_circular_sintetico.mp4</code> + <code>sintetico_ground_truth.csv</code> &nbsp;|&nbsp; Disco horizontal (<code>superficie</code>), <span class="eq">m = 0.500 ± 0.010 kg</span>, <span class="eq">μ = 0.50</span>, ruido inyectado <span class="eq">σ = 0.8 px</span>.
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>Magnitud Física</th>
+                <th>Referencia Teórica / Ground Truth</th>
+                <th>Resultado del Agente (HSV + Python)</th>
+                <th>Error / Validación</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Radio <span class="eq">R</span></strong></td>
+                <td>0.2500 m</td>
+                <td>0.2499 &plusmn; 0.0007 m</td>
+                <td><span class="ok">RMSE 0.74 mm (0.24%)</span></td>
+              </tr>
+              <tr>
+                <td><strong>Velocidad angular <span class="eq">ω</span></strong></td>
+                <td>3.5000 rad/s (MCU, <span class="eq">α = 0</span>)</td>
+                <td>3.4999 &plusmn; 0.0001 rad/s (<span class="eq">R² = 1.0000</span>)</td>
+                <td><span class="ok">RMSE 0.010 rad/s (0.23%)</span></td>
+              </tr>
+              <tr>
+                <td><strong>Aceleración centrípeta <span class="eq">a<sub>n</sub></span></strong></td>
+                <td><span class="eq">ω²R = 3.0625 m/s²</span></td>
+                <td>3.0609 m/s² (cin.) · 3.0230 m/s² (deriv.)</td>
+                <td><span class="ok">Disc. media 1.26%</span> (efectos de borde)</td>
+              </tr>
+              <tr>
+                <td><strong>Fuerza resultante / <span class="eq">F<sub>roz,n</sub></span></strong></td>
+                <td><span class="eq">mω²R = 1.5313 N</span></td>
+                <td>1.531 &plusmn; 0.031 N (<span class="eq">F<sub>T</sub> = &minus;0.001 &plusmn; 0.002 N</span>)</td>
+                <td><span class="ok">Compatible &lt; 0.1σ · Confirma MCU</span></td>
+              </tr>
+              <tr>
+                <td><strong>Margen de fricción (<span class="eq">μN &minus; F<sub>roz</sub></span>)</strong></td>
+                <td><span class="eq">2.452 &minus; 1.531 = +0.920 N</span></td>
+                <td>+0.921 &plusmn; 0.058 N (<span class="eq">N = 4.903 N</span>)</td>
+                <td><span class="ok">Predice correctamente: NO desliza</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="grid-3">
+          <div class="card green-top" style="padding:0.8rem 1rem;">
+            <strong style="color:var(--green);">Prueba LLM 1 · Lectura Fiel</strong>
+            <p style="font-size:0.84rem;"><em>"¿Es MCU o MCUV y cuál es la resultante?"</em> &rarr; Debe reportar <span class="eq">ω ≈ 3.5 rad/s</span>, <span class="eq">F<sub>T</sub> ≈ 0</span> y <span class="eq">F<sub>neta</sub> ≈ 1.53 N</span> sin inventar cifras.</p>
+          </div>
+          <div class="card accent-top" style="padding:0.8rem 1rem;">
+            <strong style="color:var(--accent);">Prueba LLM 2 · Inferencia Física</strong>
+            <p style="font-size:0.84rem;"><em>"¿El bloque desliza con μ=0.5?"</em> &rarr; Contrasta margen positivo (+0.92 N) y aclara que <span class="eq">F<sub>roz</sub></span> y <span class="eq">μ</span> son inferidos/supuestos.</p>
+          </div>
+          <div class="card amber-top" style="padding:0.8rem 1rem;">
+            <strong style="color:var(--amber);">Prueba LLM 3 · Límite / No Alucinación</strong>
+            <p style="font-size:0.84rem;"><em>"¿Cuál fue x(t) exacta en t=2.5 s?"</em> &rarr; Debe admitir que solo posee agregados y derivar al Panel 7 del dashboard.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         SLIDE 10: 4. EVIDENCIA VISUAL A — VIDEO SINTÉTICO (MCU)
+         =================================================================== -->
+    <section class="slide" data-title="4. Gráficos Claros: Video Sintético (MCU)"
+      data-notes="Explicar en criollo cómo se leen estos dos gráficos: Izquierda: la línea gris es omega medida directo cuadro a cuadro (el ruido de ±0.8 px genera serrucho); la línea azul es la suavizada con Savitzky-Golay, que queda plana en 3.50 rad/s → confirma MCU. Derecha: comparamos dos formas INDEPENDIENTES de calcular la aceleración centrípeta: midiendo cómo se curva la trayectoria con dos derivadas (roja) vs. aplicando la fórmula de Física I omega²·R (verde). La banda rosa es el residuo (la resta entre ambas): da ~1.26% y casi todo en los bordes del filtro.">
+      <div class="slide-inner">
+        <div class="slide-header">
+          <div>
+            <span class="section-pill">4 · Evidencia Visual — Video Sintético (MCU)</span>
+            <h2 style="margin-top:0.35rem;">Cómo Leer los Gráficos: Filtrado y Validación de <span class="eq">a<sub>n</sub> = ω²R</span></h2>
+          </div>
+          <span class="chip green">Clic en el gráfico para ampliar</span>
+        </div>
+
+        <div class="img-wide" onclick="openLightbox('img/grafico_sintetico_mcu.png')">
+          <img src="img/grafico_sintetico_mcu.png" alt="Gráficos claros del video sintético MCU" />
+        </div>
+
+        <div class="grid-3">
+          <div class="card accent-top" style="padding:0.75rem 0.95rem;">
+            <strong>¿Qué es "crudo" vs. "filtrado"?</strong>
+            <p style="font-size:0.84rem;"><strong>Gris (sin filtrar):</strong> velocidad calculada cuadro a cuadro; el mínimo error de píxel genera serrucho. <strong>Azul (filtrado):</strong> suavizado que recupera el valor real (<span class="eq">ω = 3.50 rad/s</span> constante &rArr; <strong>MCU</strong>).</p>
+          </div>
+          <div class="card green-top" style="padding:0.75rem 0.95rem;">
+            <strong style="color:var(--green);">¿Qué compara el gráfico derecho?</strong>
+            <p style="font-size:0.84rem;">Ambas curvas salen de <strong>nuestro tracking HSV</strong>, pero calculan <span class="eq">a<sub>n</sub></span> por dos caminos distintos: <strong>Roja</strong> (2da derivada de <span class="eq">x,y</span>) vs. <strong>Verde</strong> (fórmula <span class="eq">ω²R</span>). Que coincidan valida nuestros cálculos.</p>
+          </div>
+          <div class="card red-top" style="padding:0.75rem 0.95rem;">
+            <strong style="color:var(--red);">¿Qué son los "residuos"?</strong>
+            <p style="font-size:0.84rem;">Simplemente la <strong>resta entre ambas curvas</strong> (banda rosa). Acá promedia solo <strong>1.26%</strong>, concentrada en los bordes del filtro al principio y al final.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         SLIDE 11: 4. EVIDENCIA VISUAL B — FILMACIÓN REAL (TORNO CERÁMICO · MCUV)
+         =================================================================== -->
+    <section class="slide" data-title="4. Gráficos Claros: Filmación Real (MCUV)"
+      data-notes="Ahora mostramos exactamente los mismos dos conceptos sobre una filmación REAL: el torno cerámico (un disco giratorio real). A la izquierda: entre 0 y 1.65 s se ve la zona sombreada donde la mano impulsa el torno y tapa la marca roja (limitación real del tracking por color). Pero apenas se suelta (1.65 a 4.9 s), la rapidez angular cae en línea recta con desaceleración constante |alpha| = 1.20 rad/s² (MCUV real, a_T ≠ 0). A la derecha: durante ese frenado, a_n cae de 4.5 a 0.9 m/s² y las dos formas de calcularla coinciden con solo 2.4% de diferencia.">
+      <div class="slide-inner">
+        <div class="slide-header">
+          <div>
+            <span class="section-pill">4 · Evidencia Visual — Filmación Real (Torno Cerámico)</span>
+            <h2 style="margin-top:0.35rem;">Disco Giratorio Real Frenando: Evidencia de MCUV (<span class="eq">a<sub>T</sub> ≠ 0</span>)</h2>
+          </div>
+          <span class="chip amber">Clic en el gráfico para ampliar</span>
+        </div>
+
+        <div class="img-wide" onclick="openLightbox('img/grafico_torno_real_mcuv.png')">
+          <img src="img/grafico_torno_real_mcuv.png" alt="Gráficos claros del torno cerámico real MCUV" />
+        </div>
+
+        <div class="grid-3">
+          <div class="card amber-top" style="padding:0.75rem 0.95rem;">
+            <strong style="color:var(--amber);">1. Límite real visible (0–1.65 s)</strong>
+            <p style="font-size:0.84rem;">Al impulsar el torno, la mano tapa brevemente la marca roja y provoca un pico en el tracking HSV. Lo mostramos abiertamente como limitación experimental real.</p>
+          </div>
+          <div class="card accent-top" style="padding:0.75rem 0.95rem;">
+            <strong>2. Giro libre = MCUV real (1.65–4.9 s)</strong>
+            <p style="font-size:0.84rem;">Al soltarlo, <span class="eq">|ω(t)|</span> cae en línea recta con desaceleración constante <span class="eq">|α| = 1.20 rad/s²</span> (<span class="eq">R² = 0.99998</span>). Eso confirma <strong>rozamiento tangencial (<span class="eq">a<sub>T</sub> ≠ 0</span>)</strong>.</p>
+          </div>
+          <div class="card green-top" style="padding:0.75rem 0.95rem;">
+            <strong style="color:var(--green);">3. Validación durante el frenado</strong>
+            <p style="font-size:0.84rem;">Al bajar <span class="eq">ω</span>, la aceleración centrípeta cae de <strong>~4.5 a ~0.9 m/s²</strong>, y la doble derivada coincide con <span class="eq">ω(t)²R</span> dentro del <strong>2.4%</strong>.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         SLIDE 11: 5. RESULTADOS Y EVALUACIÓN INTEGRAL DEL AGENTE
+         =================================================================== -->
+    <section class="slide" data-title="5. Resultados y Evaluación del Agente"
+      data-notes="Hacer un balance honesto y maduro de ingeniería y física. Primero, logros físicos concretos (cinemática completa, chequeo de perspectiva, separación entre fuerza resultante medida e inferidas, validación contra ground truth teórico y contraste interno). Segundo, evaluación crítica de cada capa: HSV es excelente pero sufre con oclusiones y motion blur; Streamlit facilita la experiencia; y Ollama hoy aporta interpretación cualitativa local (sin reemplazar a Python ni caer en sobre-ingeniería), con un camino claro de evolución futura si se desea escalar hacia llamadas a herramientas o consultas a series temporales.">
+      <div class="slide-inner">
+        <div class="slide-header">
+          <div>
+            <span class="section-pill">5 · Resultados y Balance Crítico</span>
+            <h2 style="margin-top:0.35rem;">Resultados desde la Física y Evaluación del Proyecto Agente</h2>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card green-top">
+            <h3 style="color:var(--green);">Resultados desde la Física</h3>
+            <ul>
+              <li><strong>Caracterización completa:</strong> recupera centro <span class="eq">(x<sub>c</sub>, y<sub>c</sub>)</span>, radio <span class="eq">R ± σ<sub>R</sub></span>, <span class="eq">θ(t)</span>, <span class="eq">ω(t)</span>, <span class="eq">α(t)</span>, <span class="eq">v<sub>T</sub></span>, <span class="eq">a<sub>T</sub></span> y <span class="eq">a<sub>n</sub></span> con propagación de incertezas.</li>
+              <li><strong>Validación dual:</strong> consistencia interna sobre nuestro tracking HSV (<span class="eq">a<sub>n</sub><sup>(deriv)</sup></span> vs. <span class="eq">ω²R</span>) + contraste cuantitativo contra valores teóricos exactos (RMSE, MAE, sesgo).</li>
+              <li><strong>Rigor dinámico:</strong> distingue claramente la <strong>resultante</strong> (medida de la aceleración) de las <strong>fuerzas individuales inferidas</strong> (tensión, normal, fricción) y evita inventar masas (N vs. N/kg).</li>
+              <li><strong>Limitaciones reales identificadas:</strong> sensibilidad a oclusiones (como en <span class="eq">t ≈ 1.2 s</span> del torno), <em>motion blur</em>, perspectiva y efectos de borde de Savitzky-Golay.</li>
+            </ul>
+          </div>
+
+          <div class="card accent-top">
+            <h3>Balance Integrado: HSV + Interfaz + LLM</h3>
+            <ul>
+              <li><strong>Tracking HSV:</strong> liviano, transparente y más preciso a nivel sub-píxel que modelos genéricos (<code>yolov8n.pt</code>) para marcadores de alto contraste.</li>
+              <li><strong>Interfaz Streamlit:</strong> convierte un script científico en una herramienta usable en laboratorio (calibración en 2 clics, preview de máscara y exportación directa).</li>
+              <li><strong>LLM Local (Ollama <code>llama3.2:3b</code>):</strong> democratiza la lectura de métricas y redacta borradores con privacidad local, pero <strong>hoy opera en modo consultivo/solo lectura</strong> sobre agregados.</li>
+              <li><strong>Mirada crítica (alcance vs. <em>overkill</em>):</strong> la física determinista en Python ya resuelve el 100% del cálculo; escalar el agente a futuro tendría sentido real mediante <em>tool calling</em>, consulta a series temporales y barrido automático de Savitzky-Golay.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         SLIDE 12: 5. CONCLUSIONES FINALES
+         =================================================================== -->
+    <section class="slide" data-title="5. Conclusiones Finales"
+      data-notes="Cerrar con tres ideas fuertes y concisas, dejando espacio para preguntas de la profesora. Recordar que tenemos preparadas las diapositivas 13 y 14 de Anexo (Energía, Trabajo, Momento Angular y Guía de Preguntas) accesibles en 1 segundo con la tecla → o G.">
+      <div class="slide-inner">
+        <div class="slide-header">
+          <div>
+            <span class="section-pill">5 · Cierre</span>
+            <h2 style="margin-top:0.35rem;">Conclusiones Finales</h2>
+          </div>
+        </div>
+
+        <div class="grid-3">
+          <div class="card accent-top">
+            <h3>1. Física Rigurosa</h3>
+            <p>El proyecto traduce directamente la teoría de <strong>Física I</strong> (base intrínseca, DCL en disco giratorio MCU/MCUV, incertezas y validación) a un código auditable línea por línea.</p>
+          </div>
+          <div class="card green-top">
+            <h3 style="color:var(--green);">2. Visión Clásica Efectiva</h3>
+            <p>La combinación <strong>HSV sub-píxel + Kåsa + Savitzky-Golay</strong> logra errores menores al 0.3% en entornos controlados y caracteriza regímenes variados reales como el torno cerámico.</p>
+          </div>
+          <div class="card purple-top">
+            <h3 style="color:var(--purple);">3. IA Local Responsable</h3>
+            <p>Integrar <strong>Ollama</strong> mediante un contrato de datos verificado demuestra cómo sumar asistencia conversacional local <strong>sin comprometer el rigor experimental</strong> ni depender de la nube.</p>
+          </div>
+        </div>
+
+        <div class="hero-box" style="padding:1.6rem 2rem;text-align:center;align-items:center;">
+          <h2 style="font-size:1.75rem;">¡Muchas gracias por su atención!</h2>
+          <p style="max-width:700px;">¿Preguntas o comentarios? Disponemos de demostración en vivo (Streamlit + Ollama) y anexos teóricos de Energía y Momento Angular.</p>
+          <div class="badge-row" style="justify-content:center;">
+            <span class="chip blue">Física I · Grupo 6</span>
+            <span class="chip amber">Tecla → para Anexo: Energía y Momento Angular</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         SLIDE 13: ANEXO ("SI LLEGO") — ENERGÍA CINÉTICA Y MOMENTO ANGULAR
+         =================================================================== -->
+    <section class="slide" data-title="Anexo: Energía y Momento Angular"
+      data-notes="Diapositiva de respaldo ('Si llego' / preguntas de la profesora). Claves: 1) La fuerza centrípeta es perpendicular al desplazamiento, por eso NO hace trabajo y NO cambia la energía cinética T. Solo la componente tangencial F_T realiza trabajo. 2) El momento angular L = r x mv se conserva cuando el torque neto es nulo (MCU, fuerzas centrales o en equilibrio vertical), y NO es constante cuando hay F_T distinta de cero (MCUV, frenado del torno, o componente tangencial del peso en plano vertical).">
+      <div class="slide-inner">
+        <div class="slide-header">
+          <div>
+            <span class="section-pill anexo">Anexo · "Si Llego" / Profundización Teórica</span>
+            <h2 style="margin-top:0.35rem;">Energía Cinética, Trabajo y Momento Angular</h2>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <!-- Energía y Trabajo -->
+          <div class="card green-top">
+            <h3 style="color:var(--green);">Energía Cinética (<span class="eq">T</span>) y Trabajo (<span class="eq">W</span>)</h3>
+            <div class="eq-box green" style="font-size:1.08rem;">
+              <span>T = <span class="frac"><span class="num">1</span><span class="den">2</span></span> m v² = <span class="frac"><span class="num">1</span><span class="den">2</span></span> m (ωR)²</span>
+            </div>
+            <div class="eq-box" style="font-size:1.02rem;">
+              <span>&Delta;T = W<sub>neto</sub> = &int; <span class="vec">F</span> &middot; d<span class="vec">r</span> = &int; F<sub>T</sub> ds</span>
+            </div>
+            <ul>
+              <li><strong>¿Qué fuerzas NO hacen trabajo?</strong> La resultante centrípeta (<span class="eq"><span class="vec">F</span><sub>n</sub> &perp; d<span class="vec">r</span></span>), la normal de vínculo (<span class="eq"><span class="vec">N</span> &perp; d<span class="vec">r</span></span>) y, en plano horizontal, el peso (<span class="eq">m<span class="vec">g</span> &perp; d<span class="vec">r</span></span>).</li>
+              <li><strong>¿Qué fuerzas SÍ hacen trabajo?</strong> Únicamente fuerzas con componente tangencial (<span class="eq">F<sub>T</sub> ≠ 0</span>): p. ej. <span class="eq">F<sub>roz,T</sub></span> al acelerar/frenar el disco, o la componente tangencial del peso en un círculo vertical.</li>
+              <li>En <strong>MCU</strong> (<span class="eq">a<sub>T</sub> = 0</span>): <span class="eq">W<sub>neto</sub> = 0 &rArr; T = cte</span>. En <strong>MCUV</strong>: <span class="eq">T(t)</span> aumenta si <span class="eq">F<sub>T</sub></span> acompaña a <span class="vec">v</span> o disminuye si frena.</li>
+            </ul>
+          </div>
+
+          <!-- Momento Angular -->
+          <div class="card purple-top">
+            <h3 style="color:var(--purple);">Momento Angular (<span class="eq"><span class="vec">L</span></span>) y Conservación</h3>
+            <div class="eq-box" style="font-size:1.08rem;border-left-color:var(--purple);">
+              <span><span class="vec">L</span> = <span class="vec">r</span> &times; m<span class="vec">v</span></span>
+              <span>|<span class="vec">L</span>| = m R v = m R² ω</span>
+            </div>
+            <div class="eq-box amber" style="font-size:1.02rem;">
+              <span><span class="frac"><span class="num">d<span class="vec">L</span></span><span class="den">dt</span></span> = &sum; <span class="vec">τ</span> = <span class="vec">r</span> &times; &sum; <span class="vec">F</span> &nbsp;&rArr;&nbsp; τ<sub>z</sub> = R &middot; F<sub>T</sub></span>
+            </div>
+            <ul>
+              <li><strong>¿Cuándo ES constante <span class="vec">L</span>?</strong> Cuando el torque neto respecto al centro es nulo (<span class="eq">&sum;<span class="vec">τ</span> = 0</span>): fuerzas puramente radiales/centrales (<span class="eq"><span class="vec">r</span> &parallel; <span class="vec">F</span><sub>n</sub> &rArr; <span class="vec">r</span> &times; <span class="vec">F</span><sub>n</sub> = 0</span>) y equilibrio vertical &rArr; <strong>MCU</strong>.</li>
+              <li><strong>¿Cuándo NO es constante <span class="vec">L</span>?</strong> Cuando existe una fuerza tangencial (<span class="eq">F<sub>T</sub> ≠ 0</span>) que genera torque <span class="eq">τ = R F<sub>T</sub> = mR²α</span> &rArr; <strong>MCUV</strong> (arranque o frenado del torno cerámico, o círculo vertical).</li>
+              <li><em>Nota vectorial:</em> en un plano fijo, <span class="vec">L</span> apunta perpendicular al plano (regla de la mano derecha: <span class="eq">+<span class="hat">k</span></span> si <span class="eq">ω &gt; 0</span> antihorario).</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================
+         SLIDE 14: ANEXO — REFERENCIA RÁPIDA DE PREGUNTAS DE DEFENSA
+         =================================================================== -->
+    <section class="slide" data-title="Anexo: Preguntas Clave de Defensa"
+      data-notes="Tarjeta de referencia rápida por si la profesora dispara preguntas conceptuales clásicas de Física I sobre movimiento circular durante la defensa.">
+      <div class="slide-inner">
+        <div class="slide-header">
+          <div>
+            <span class="section-pill anexo">Anexo · Referencia Rápida</span>
+            <h2 style="margin-top:0.35rem;">Síntesis Conceptual para Preguntas de Defensa</h2>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card accent-top">
+            <h3>1. ¿Puede ser cero la aceleración en movimiento circular?</h3>
+            <p><strong>No</strong> (mientras <span class="eq">v ≠ 0</span>). Aunque el módulo de la velocidad sea constante (MCU, <span class="eq">a<sub>T</sub> = 0</span>), su dirección cambia continuamente, por lo que siempre existe <span class="eq">a<sub>n</sub> = v²/R = ω²R &gt; 0</span> apuntando al centro.</p>
+          </div>
+          <div class="card green-top">
+            <h3 style="color:var(--green);">2. Velocidad lineal (<span class="vec">v</span>) vs. angular (<span class="vec">ω</span>)</h3>
+            <p><span class="eq"><span class="vec">ω</span></span> es común a todo punto de un disco rígido (rad/s, perpendicular al plano); <span class="eq"><span class="vec">v</span> = <span class="vec">ω</span> &times; <span class="vec">r</span></span> (m/s, tangente a la trayectoria) crece linealmente con la distancia <span class="eq">R</span> al eje.</p>
+          </div>
+          <div class="card amber-top">
+            <h3 style="color:var(--amber);">3. ¿Qué fuerzas hacen trabajo y cambian la energía?</h3>
+            <p>Solo las componentes <strong>tangenciales</strong> (<span class="eq">W = &int; F<sub>T</sub> ds = &Delta;T</span>). La fuerza centrípeta (<span class="eq">F<sub>n</sub></span>) es perpendicular a <span class="eq"><span class="vec">v</span></span> en todo instante, por lo que su potencia instantánea <span class="eq">P = <span class="vec">F</span><sub>n</sub> &middot; <span class="vec">v</span> = 0</span>.</p>
+          </div>
+          <div class="card purple-top">
+            <h3 style="color:var(--purple);">4. ¿Es "overkill" usar un LLM para Física I?</h3>
+            <p>Sería <em>overkill</em> (y erróneo) si el LLM calculara física. En nuestro diseño, Python ejecuta el 100% del cálculo verificable; Ollama actúa como capa de consulta/síntesis local y deja lista la base para escalar a un agente con herramientas (<em>tool calling</em>).</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Cajón de Notas del Orador -->
+  <aside class="notes-drawer" id="notesDrawer">
+    <div class="notes-title">Notas del Orador (Tecla N para ocultar)</div>
+    <div class="notes-body" id="notesBody"></div>
+  </aside>
+
+  <!-- Barra de Controles -->
+  <nav class="controls" aria-label="Controles de presentación">
+    <button class="ctrl-btn" id="prevBtn" title="Anterior (←)">← Ant</button>
+    <span class="slide-counter" id="slideCounter">1 / 15</span>
+    <button class="ctrl-btn" id="nextBtn" title="Siguiente (→)">Sig →</button>
+    <span class="ctrl-sep"></span>
+    <button class="ctrl-btn" id="overviewBtn" title="Índice de diapositivas (G)">Índice (G)</button>
+    <button class="ctrl-btn" id="notesBtn" title="Notas del orador (N)">Notas (N)</button>
+    <button class="ctrl-btn" id="themeBtn" title="Cambiar tema oscuro/claro (T)">Tema (T)</button>
+    <button class="ctrl-btn" id="fsBtn" title="Pantalla completa (F)">⛶</button>
+  </nav>
+
+  <!-- Modal Índice de Diapositivas -->
+  <div class="overview-modal" id="overviewModal">
+    <div class="overview-header">
+      <h2 style="color:#f8fafc;">Índice de Diapositivas</h2>
+      <button class="ctrl-btn active" id="closeOverviewBtn">Cerrar (Esc)</button>
+    </div>
+    <div class="overview-grid" id="overviewGrid"></div>
+  </div>
+
+  <!-- Lightbox para Dashboards -->
+  <div class="lightbox" id="lightbox" onclick="closeLightbox()">
+    <img id="lightboxImg" src="" alt="Vista ampliada" />
+  </div>
+
+  <script>
+    const slides = Array.from(document.querySelectorAll(".slide"));
+    const progressBar = document.getElementById("progressBar");
+    const slideCounter = document.getElementById("slideCounter");
+    const notesDrawer = document.getElementById("notesDrawer");
+    const notesBody = document.getElementById("notesBody");
+    const notesBtn = document.getElementById("notesBtn");
+    const overviewModal = document.getElementById("overviewModal");
+    const overviewGrid = document.getElementById("overviewGrid");
+    const lightbox = document.getElementById("lightbox");
+    const lightboxImg = document.getElementById("lightboxImg");
+
+    let current = 0;
+
+    function buildOverview() {
+      overviewGrid.innerHTML = "";
+      slides.forEach((slide, idx) => {
+        const card = document.createElement("div");
+        card.className = "ov-card" + (idx === current ? " current" : "");
+        card.innerHTML = `
+          <div class="ov-num">DIAPOSITIVA ${idx + 1}</div>
+          <div class="ov-title">${slide.dataset.title || "Sin título"}</div>
+        `;
+        card.addEventListener("click", () => {
+          goTo(idx);
+          toggleOverview(false);
+        });
+        overviewGrid.appendChild(card);
+      });
+    }
+
+    function goTo(index) {
+      const clamped = Math.max(0, Math.min(slides.length - 1, index));
+      slides.forEach((s, i) => {
+        s.classList.remove("active", "prev");
+        if (i === clamped) s.classList.add("active");
+        else if (i < clamped) s.classList.add("prev");
+      });
+      current = clamped;
+      slideCounter.textContent = `${current + 1} / ${slides.length}`;
+      progressBar.style.width = `${((current + 1) / slides.length) * 100}%`;
+      notesBody.textContent = slides[current].dataset.notes || "";
+      history.replaceState(null, "", `#slide-${current + 1}`);
+      if (overviewModal.classList.contains("open")) buildOverview();
+    }
+
+    function toggleOverview(force) {
+      const open = typeof force === "boolean" ? force : !overviewModal.classList.contains("open");
+      if (open) buildOverview();
+      overviewModal.classList.toggle("open", open);
+    }
+
+    function toggleNotes() {
+      const isOpen = notesDrawer.classList.toggle("open");
+      notesBtn.classList.toggle("active", isOpen);
+    }
+
+    function toggleTheme() {
+      document.body.classList.toggle("light");
+    }
+
+    function toggleFullscreen() {
+      if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
+      else document.exitFullscreen?.();
+    }
+
+    function openLightbox(src) {
+      lightboxImg.src = src;
+      lightbox.classList.add("open");
+    }
+
+    function closeLightbox() {
+      lightbox.classList.remove("open");
+    }
+
+    document.getElementById("prevBtn").addEventListener("click", () => goTo(current - 1));
+    document.getElementById("nextBtn").addEventListener("click", () => goTo(current + 1));
+    document.getElementById("overviewBtn").addEventListener("click", () => toggleOverview());
+    document.getElementById("closeOverviewBtn").addEventListener("click", () => toggleOverview(false));
+    notesBtn.addEventListener("click", toggleNotes);
+    document.getElementById("themeBtn").addEventListener("click", toggleTheme);
+    document.getElementById("fsBtn").addEventListener("click", toggleFullscreen);
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        toggleOverview(false);
+        closeLightbox();
+        return;
+      }
+      if (overviewModal.classList.contains("open") || lightbox.classList.contains("open")) return;
+
+      if (e.key === "ArrowRight" || e.key === "PageDown" || e.key === " ") {
+        e.preventDefault();
+        goTo(current + 1);
+      } else if (e.key === "ArrowLeft" || e.key === "PageUp") {
+        e.preventDefault();
+        goTo(current - 1);
+      } else if (e.key === "Home") {
+        goTo(0);
+      } else if (e.key === "End") {
+        goTo(slides.length - 1);
+      } else if (e.key.toLowerCase() === "g") {
+        toggleOverview();
+      } else if (e.key.toLowerCase() === "n") {
+        toggleNotes();
+      } else if (e.key.toLowerCase() === "t") {
+        toggleTheme();
+      } else if (e.key.toLowerCase() === "f") {
+        toggleFullscreen();
+      }
+    });
+
+    // Restaurar slide desde hash (#slide-N)
+    const match = location.hash.match(/^#slide-(\d+)$/);
+    goTo(match ? parseInt(match[1], 10) - 1 : 0);
+  </script>
+</body>
+</html>
