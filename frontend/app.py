@@ -279,14 +279,83 @@ def _move_calibration_frame(offset: int, max_frame: int) -> None:
     st.session_state["calib_frame_slider"] = max(0, min(max_frame, current + offset))
 
 
-def _reset_calibration_for_mode_change() -> None:
+def _sync_last_click_ts() -> None:
+    """Conserva el último timestamp del canvas para no reprocesar clics cacheados tras limpiar P1/P2."""
+    canvas_value = st.session_state.get("calib_click_canvas")
+    if isinstance(canvas_value, dict) and "unix_time" in canvas_value:
+        st.session_state["last_click_ts"] = canvas_value["unix_time"]
+
+
+def _clear_calibration_points(reset_distance: bool = True) -> None:
     st.session_state["calib_p1"] = None
     st.session_state["calib_p2"] = None
     st.session_state["calib_target"] = "P1"
-    st.session_state["last_click_ts"] = None
-    if not st.session_state.get("manual_calibration"):
+    _sync_last_click_ts()
+    if reset_distance:
         st.session_state["calib_pixel_dist"] = 240.0
         st.session_state["calib_real_dist"] = 0.10
+
+
+def _reset_calibration_for_mode_change() -> None:
+    _clear_calibration_points(reset_distance=not st.session_state.get("manual_calibration"))
+
+
+def _render_video_action_bar(
+    active_video_path: str,
+    is_calibrated: bool,
+    has_results: bool,
+    disabled_yolo: bool,
+    position: str = "canvas",
+) -> None:
+    """Botón principal de procesamiento a ancho completo debajo del cuadro de calibración."""
+    def _run_process() -> None:
+        tracker_path = save_tracker_file()
+        try:
+            res = run_with_progress(**base_kwargs(active_video_path, tracker_path))
+        except Exception as exc:  # noqa: BLE001
+            st.error(f"No se pudo procesar el video: {exc}")
+        else:
+            _clear_result_report(st.session_state.get("pipeline_results"))
+            res["analysis_id"] = uuid.uuid4().hex
+            _clear_result_report(res)
+            st.session_state["pipeline_results"] = res
+            st.rerun()
+
+    if has_results:
+        c_proc, c_clean = st.columns([3, 1])
+        with c_proc:
+            if st.button(
+                "🚀 Procesar video",
+                type="primary",
+                width="stretch",
+                disabled=(not is_calibrated) or disabled_yolo,
+                key=f"process_video_{position}",
+            ):
+                _run_process()
+        with c_clean:
+            if st.button(
+                "🗑️ Limpiar resultados",
+                width="stretch",
+                key=f"clear_results_{position}",
+            ):
+                _clear_result_report(st.session_state.get("pipeline_results"))
+                st.session_state["pipeline_results"] = None
+                st.rerun()
+    else:
+        if st.button(
+            "🚀 Procesar video",
+            type="primary",
+            width="stretch",
+            disabled=(not is_calibrated) or disabled_yolo,
+            key=f"process_video_{position}",
+        ):
+            _run_process()
+
+    if not is_calibrated:
+        st.info(
+            "Completá la escala con dos clics o activá la calibración manual "
+            "en la barra lateral para habilitar el procesamiento."
+        )
 
 
 def build_hsv_preview(
@@ -1243,13 +1312,8 @@ if tab_upload.open:
     if current_video_name != st.session_state.get("active_video_name"):
         _clear_result_report(st.session_state.get("pipeline_results"))
         st.session_state["active_video_name"] = current_video_name
-        st.session_state["calib_p1"] = None
-        st.session_state["calib_p2"] = None
-        st.session_state["calib_pixel_dist"] = 240.0
-        st.session_state["calib_real_dist"] = 0.10
-        st.session_state["calib_target"] = "P1"
+        _clear_calibration_points(reset_distance=True)
         st.session_state["calib_frame_idx"] = 0
-        st.session_state["last_click_ts"] = None
         st.session_state["pipeline_results"] = None
         st.session_state["_pending_calibration_reset"] = True
         st.session_state.pop("calib_frame_slider", None)
@@ -1281,6 +1345,8 @@ if tab_upload.open:
             "</div>",
             unsafe_allow_html=True,
         )
+
+        disabled_yolo = mode == "yolo" and not HAS_YOLO
 
         st.markdown("#### 📐 Paso 2 · Calibrar escala y revisar seguimiento")
         with st.expander("Calibración interactiva de escala (2 clics)", expanded=not has_results):
@@ -1382,13 +1448,7 @@ if tab_upload.open:
                         st.rerun()
                 with c_btn_rst:
                     if st.button("🔄 Borrar puntos P1/P2", width="stretch"):
-                        st.session_state["calib_p1"] = None
-                        st.session_state["calib_p2"] = None
-                        if not manual_calibration:
-                            st.session_state["calib_pixel_dist"] = 240.0
-                            st.session_state["calib_real_dist"] = 0.10
-                        st.session_state["calib_target"] = "P1"
-                        st.session_state["last_click_ts"] = None
+                        _clear_calibration_points(reset_distance=not manual_calibration)
                         st.rerun()
 
                 # Cartel informativo del estado
@@ -1502,6 +1562,15 @@ if tab_upload.open:
 
                         st.rerun()
 
+                # Botón de procesamiento al alcance inmediato debajo de la imagen de calibración
+                _render_video_action_bar(
+                    active_video_path=active_video_path,
+                    is_calibrated=is_calibrated,
+                    has_results=has_results,
+                    disabled_yolo=disabled_yolo,
+                    position="canvas",
+                )
+
                 # Si ambos puntos están marcados, permitir ajustar la longitud real en cm
                 if p1 is not None and p2 is not None:
                     st.markdown("---")
@@ -1572,42 +1641,17 @@ if tab_upload.open:
                         "la detección se ejecutará al procesar el video."
                     )
 
-        st.markdown("#### 🚀 Paso 3 · Ejecutar análisis")
-        if not is_calibrated:
-            st.info(
-                "Completá la escala con dos clics o activá la calibración manual "
-                "en la barra lateral para habilitar el procesamiento."
-            )
-        c_proc, c_clean = st.columns([2, 1])
-        with c_proc:
-            if st.button(
-                "🚀 Procesar video",
-                type="primary",
-                width="stretch",
-                disabled=(not is_calibrated) or (mode == "yolo" and not HAS_YOLO),
-            ):
-                tracker_path = save_tracker_file()
-                try:
-                    res = run_with_progress(**base_kwargs(active_video_path, tracker_path))
-                except Exception as exc:  # noqa: BLE001
-                    st.error(f"No se pudo procesar el video: {exc}")
-                else:
-                    _clear_result_report(st.session_state.get("pipeline_results"))
-                    res["analysis_id"] = uuid.uuid4().hex
-                    _clear_result_report(res)
-                    st.session_state["pipeline_results"] = res
-                    st.rerun()
-        with c_clean:
-            if st.session_state.get("pipeline_results") is not None:
-                if st.button("🗑️ Limpiar resultados", width="stretch"):
-                    _clear_result_report(st.session_state.get("pipeline_results"))
-                    st.session_state["pipeline_results"] = None
-                    st.rerun()
-
         # Renderizar resultados persistidos
         if st.session_state.get("pipeline_results") is not None:
             st.divider()
-            st.markdown("#### 📈 Paso 4 · Resultados del análisis")
+            r_title, r_clear = st.columns([3, 1])
+            with r_title:
+                st.markdown("#### 📈 Resultados del análisis")
+            with r_clear:
+                if st.button("🗑️ Limpiar resultados", width="stretch", key="clear_results_header"):
+                    _clear_result_report(st.session_state.get("pipeline_results"))
+                    st.session_state["pipeline_results"] = None
+                    st.rerun()
             render_results(st.session_state["pipeline_results"])
 
     else:
