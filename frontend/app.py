@@ -54,7 +54,7 @@ DEMO_VIDEO = os.path.join(ROOT, "data", "videos", "movimiento_circular_sintetico
 DEMO_GROUND_TRUTH = os.path.join(ROOT, "data", "tracker", "sintetico_ground_truth.csv")
 DEMO_FREE_FALL_VIDEO = os.path.join(ROOT, "data", "videos", "pelota_cayendo_sintetica.mp4")
 DEMO_FREE_FALL_GROUND_TRUTH = os.path.join(ROOT, "data", "tracker", "caida_libre_ground_truth.csv")
-CHAT_MESSAGES_MAX_HEIGHT = 420
+CHAT_MESSAGES_MAX_HEIGHT = 480
 HAS_YOLO = importlib.util.find_spec("ultralytics") is not None
 
 st.set_page_config(
@@ -67,7 +67,7 @@ st.markdown(
     """
     <style>
     .block-container {
-        max-width: 1380px;
+        max-width: 1560px;
         padding-top: 2rem;
         padding-bottom: 2.5rem;
     }
@@ -223,8 +223,16 @@ if "assistant_chat" not in st.session_state:
     st.session_state["assistant_chat"] = []
 if "assistant_chat_pending" not in st.session_state:
     st.session_state["assistant_chat_pending"] = None
+if "_chat_use_measurement_saved" not in st.session_state:
+    st.session_state["_chat_use_measurement_saved"] = False
+if "_chat_use_measurement_user_set" not in st.session_state:
+    st.session_state["_chat_use_measurement_user_set"] = False
 if "assistant_chat_use_measurement" not in st.session_state:
     st.session_state["assistant_chat_use_measurement"] = False
+if "show_chat_panel" not in st.session_state:
+    st.session_state["show_chat_panel"] = True
+if "_show_chat_panel_saved" not in st.session_state:
+    st.session_state["_show_chat_panel_saved"] = True
 if "active_video_name" not in st.session_state:
     st.session_state["active_video_name"] = None
 if "ui_color_preset" not in st.session_state:
@@ -473,6 +481,31 @@ def _chat_history(
     return history
 
 
+def _visible_chat_messages() -> list[Dict[str, Any]]:
+    """Devuelve todo el historial visible del chat sin ocultar mensajes al cambiar de modo o medición."""
+    messages = []
+    for message in st.session_state.get("assistant_chat", []):
+        if not isinstance(message, dict):
+            continue
+        role = message.get("role")
+        content = message.get("content")
+        if role in ("user", "assistant") and isinstance(content, str):
+            messages.append(message)
+    return messages
+
+
+def _on_chat_use_measurement_change() -> None:
+    selected = bool(st.session_state.get("assistant_chat_use_measurement", False))
+    st.session_state["_chat_use_measurement_saved"] = selected
+    st.session_state["_chat_use_measurement_user_set"] = True
+
+
+def _on_show_chat_panel_change() -> None:
+    st.session_state["_show_chat_panel_saved"] = bool(
+        st.session_state.get("show_chat_panel", True)
+    )
+
+
 def _append_chat_message(
     role: str,
     content: str,
@@ -517,13 +550,20 @@ def render_assistant_chat() -> None:
 
     measurements = _available_measurements()
     has_measurement = bool(measurements)
-    if not has_measurement and st.session_state.get("assistant_chat_use_measurement"):
+    if has_measurement:
+        if not st.session_state.get("_chat_use_measurement_user_set", False):
+            st.session_state["_chat_use_measurement_saved"] = True
+        st.session_state["assistant_chat_use_measurement"] = bool(
+            st.session_state.get("_chat_use_measurement_saved", True)
+        )
+    else:
         st.session_state["assistant_chat_use_measurement"] = False
 
     use_measurement = st.toggle(
         "Usar la medición procesada",
         disabled=not has_measurement,
         key="assistant_chat_use_measurement",
+        on_change=_on_chat_use_measurement_change,
         help=(
             "Si está activo, el chat responde con los datos verificables de la "
             "medición. Si está desactivado, responde en modo general."
@@ -539,11 +579,20 @@ def render_assistant_chat() -> None:
             measurement_label, measurement_id, _ = measurements[0]
         else:
             labels = [item[0] for item in measurements]
+            saved_label = st.session_state.get("_chat_measurement_label_saved")
+            if (
+                "assistant_chat_measurement" not in st.session_state
+                and saved_label in labels
+            ):
+                st.session_state["assistant_chat_measurement"] = saved_label
+            elif st.session_state.get("assistant_chat_measurement") not in labels:
+                st.session_state["assistant_chat_measurement"] = labels[0]
             selected_label = st.selectbox(
                 "Medición activa",
                 options=labels,
                 key="assistant_chat_measurement",
             )
+            st.session_state["_chat_measurement_label_saved"] = selected_label
             measurement_label, measurement_id, _ = measurements[
                 labels.index(selected_label)
             ]
@@ -575,7 +624,7 @@ def render_assistant_chat() -> None:
     )
     chat_area = st.container(key="assistant_chat_messages", border=False)
     with chat_area:
-        messages = _chat_history(mode, measurement_id)
+        messages = _visible_chat_messages()
         pending = st.session_state.get("assistant_chat_pending")
         if not messages and not isinstance(pending, dict):
             st.caption("Todavía no hay mensajes. Hacé una pregunta abajo.")
@@ -1261,543 +1310,562 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-tab_upload, tab_demo, tab_guide, tab_chat = st.tabs(
-    [
-        "🎬 Analizar video real",
-        "🧪 Demo sintética interactiva",
-        "📖 Guía rápida",
-        "💬 Chat con IA",
-    ],
-    on_change="rerun",
+st.session_state["show_chat_panel"] = bool(
+    st.session_state.get("_show_chat_panel_saved", True)
 )
+_, chat_toggle_col = st.columns([4.4, 1.1])
+with chat_toggle_col:
+    show_chat_panel = st.toggle(
+        "💬 Asistente IA",
+        key="show_chat_panel",
+        on_change=_on_show_chat_panel_change,
+        help="Muestra u oculta el chat de física y medición junto al área de trabajo.",
+    )
 
-if tab_upload.open:
-    st.markdown("### 1. Cargar video del experimento")
+if show_chat_panel:
+    workspace_col, chat_col = st.columns([1.65, 1.0], gap="large")
+else:
+    workspace_col = st.container()
+    chat_col = None
 
-    existing_uploads = []
-    if os.path.exists(UPLOAD_DIR):
-        existing_uploads = [f for f in os.listdir(UPLOAD_DIR) if f.lower().endswith((".mp4", ".avi", ".mov"))]
+with workspace_col:
+    tab_upload, tab_demo, tab_guide = st.tabs(
+        [
+            "🎬 Analizar video real",
+            "🧪 Demo sintética interactiva",
+            "📖 Guía rápida",
+        ],
+        on_change="rerun",
+    )
 
-    c_up, c_exist = st.columns([2, 1])
-    with c_up:
-        uploaded = st.file_uploader(
-            "📂 Arrastrá y soltá el video o seleccionalo (.mp4, .avi, .mov)",
-            type=["mp4", "avi", "mov"],
-            help="Subí el video filmado donde aparezca el objeto rotando (punto rojo) y la referencia conocida (ej. papel de 10 cm).",
+    if tab_upload.open:
+        st.markdown("### 1. Cargar video del experimento")
+
+        existing_uploads = []
+        if os.path.exists(UPLOAD_DIR):
+            existing_uploads = [f for f in os.listdir(UPLOAD_DIR) if f.lower().endswith((".mp4", ".avi", ".mov"))]
+
+        c_up, c_exist = st.columns([2, 1])
+        with c_up:
+            uploaded = st.file_uploader(
+                "📂 Arrastrá y soltá el video o seleccionalo (.mp4, .avi, .mov)",
+                type=["mp4", "avi", "mov"],
+                help="Subí el video filmado donde aparezca el objeto rotando (punto rojo) y la referencia conocida (ej. papel de 10 cm).",
+            )
+        with c_exist:
+            selected_existing = None
+            if existing_uploads:
+                selected_existing = st.selectbox(
+                    "O elegí un video ya subido:",
+                    options=["(Ninguno)"] + existing_uploads,
+                    index=0,
+                )
+
+        active_video_path = None
+        if uploaded is not None:
+            os.makedirs(UPLOAD_DIR, exist_ok=True)
+            active_video_path = os.path.join(UPLOAD_DIR, uploaded.name)
+            if not os.path.exists(active_video_path) or os.path.getsize(active_video_path) != uploaded.size:
+                with open(active_video_path, "wb") as fh:
+                    fh.write(uploaded.getbuffer())
+        elif selected_existing and selected_existing != "(Ninguno)":
+            active_video_path = os.path.join(UPLOAD_DIR, selected_existing)
+
+        current_video_name = (
+            os.path.basename(active_video_path)
+            if active_video_path and os.path.exists(active_video_path)
+            else None
         )
-    with c_exist:
-        selected_existing = None
-        if existing_uploads:
-            selected_existing = st.selectbox(
-                "O elegí un video ya subido:",
-                options=["(Ninguno)"] + existing_uploads,
-                index=0,
+        if current_video_name != st.session_state.get("active_video_name"):
+            _clear_result_report(st.session_state.get("pipeline_results"))
+            st.session_state["active_video_name"] = current_video_name
+            _clear_calibration_points(reset_distance=True)
+            st.session_state["calib_frame_idx"] = 0
+            st.session_state["pipeline_results"] = None
+            st.session_state["_pending_calibration_reset"] = True
+            st.session_state.pop("calib_frame_slider", None)
+            st.rerun()
+
+        has_video = bool(current_video_name)
+        has_calibration_points = (
+            st.session_state.get("calib_p1") is not None
+            and st.session_state.get("calib_p2") is not None
+        )
+        is_calibrated = manual_calibration or has_calibration_points
+        has_results = isinstance(st.session_state.get("pipeline_results"), dict)
+        render_stepper(has_video, is_calibrated, has_results)
+
+        if active_video_path and os.path.exists(active_video_path):
+            cap = cv2.VideoCapture(active_video_path)
+            total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+            fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+            v_width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+            v_height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+            duration_s = total_frames / fps if fps > 0 else 0.0
+
+            st.markdown(
+                '<div class="meta-strip">'
+                f'<span class="meta-chip">📹 <b>{os.path.basename(active_video_path)}</b></span>'
+                f'<span class="meta-chip">🖥️ <b>{v_width} × {v_height}</b> px</span>'
+                f'<span class="meta-chip">🎞️ <b>{total_frames}</b> cuadros</span>'
+                f'<span class="meta-chip">⏱️ <b>{fps:.1f}</b> FPS · {duration_s:.1f} s</span>'
+                "</div>",
+                unsafe_allow_html=True,
             )
 
-    active_video_path = None
-    if uploaded is not None:
-        os.makedirs(UPLOAD_DIR, exist_ok=True)
-        active_video_path = os.path.join(UPLOAD_DIR, uploaded.name)
-        if not os.path.exists(active_video_path) or os.path.getsize(active_video_path) != uploaded.size:
-            with open(active_video_path, "wb") as fh:
-                fh.write(uploaded.getbuffer())
-    elif selected_existing and selected_existing != "(Ninguno)":
-        active_video_path = os.path.join(UPLOAD_DIR, selected_existing)
+            disabled_yolo = mode == "yolo" and not HAS_YOLO
 
-    current_video_name = (
-        os.path.basename(active_video_path)
-        if active_video_path and os.path.exists(active_video_path)
-        else None
-    )
-    if current_video_name != st.session_state.get("active_video_name"):
-        _clear_result_report(st.session_state.get("pipeline_results"))
-        st.session_state["active_video_name"] = current_video_name
-        _clear_calibration_points(reset_distance=True)
-        st.session_state["calib_frame_idx"] = 0
-        st.session_state["pipeline_results"] = None
-        st.session_state["_pending_calibration_reset"] = True
-        st.session_state.pop("calib_frame_slider", None)
-        st.rerun()
+            st.markdown("#### 📐 Paso 2 · Calibrar escala y revisar seguimiento")
+            with st.expander("Calibración interactiva de escala (2 clics)", expanded=not has_results):
+                st.write(
+                    "1. Deslizá para elegir un cuadro donde el patrón de referencia (ej. el cartel de **10 cm**) esté visible y nítido.\n"
+                    "2. Hacé **click sobre la imagen** para marcar el **extremo A (P1)** y luego el **extremo B (P2)**.\n"
+                    "3. Podés alternar qué extremo mover con los botones o reiniciar la selección."
+                )
 
-    has_video = bool(current_video_name)
-    has_calibration_points = (
-        st.session_state.get("calib_p1") is not None
-        and st.session_state.get("calib_p2") is not None
-    )
-    is_calibrated = manual_calibration or has_calibration_points
-    has_results = isinstance(st.session_state.get("pipeline_results"), dict)
-    render_stepper(has_video, is_calibrated, has_results)
+                max_frame = max(0, total_frames - 1)
+                if "calib_frame_slider" in st.session_state:
+                    st.session_state["calib_frame_slider"] = min(
+                        max(0, int(st.session_state["calib_frame_slider"])),
+                        max_frame,
+                    )
+                frame_nav = st.columns([0.55, 0.55, 0.55, 3.2, 0.55, 1.0])
+                with frame_nav[0]:
+                    st.button(
+                        "⏮",
+                        help="Retroceder 10 cuadros",
+                        key="frame_minus_10",
+                        width="stretch",
+                        on_click=_move_calibration_frame,
+                        args=(-10, max_frame),
+                    )
+                with frame_nav[1]:
+                    st.button(
+                        "◀",
+                        help="Retroceder 1 cuadro",
+                        key="frame_minus_1",
+                        width="stretch",
+                        on_click=_move_calibration_frame,
+                        args=(-1, max_frame),
+                    )
+                with frame_nav[2]:
+                    st.button(
+                        "▶",
+                        help="Avanzar 1 cuadro",
+                        key="frame_plus_1",
+                        width="stretch",
+                        on_click=_move_calibration_frame,
+                        args=(1, max_frame),
+                    )
+                with frame_nav[3]:
+                    calib_frame_idx = st.slider(
+                        "Seleccionar cuadro del video (Frame Scrubber):",
+                        min_value=0,
+                        max_value=max_frame,
+                        value=min(st.session_state.get("calib_frame_idx", 0), max_frame),
+                        step=1,
+                        key="calib_frame_slider",
+                    )
+                    st.session_state["calib_frame_idx"] = calib_frame_idx
+                with frame_nav[4]:
+                    st.button(
+                        "+10",
+                        help="Avanzar 10 cuadros",
+                        key="frame_next_10",
+                        width="stretch",
+                        on_click=_move_calibration_frame,
+                        args=(10, max_frame),
+                    )
+                with frame_nav[5]:
+                    st.metric("Cuadro actual", f"#{calib_frame_idx}", f"{calib_frame_idx / fps:.2f} s")
 
-    if active_video_path and os.path.exists(active_video_path):
-        cap = cv2.VideoCapture(active_video_path)
-        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-        fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-        v_width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-        v_height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-        duration_s = total_frames / fps if fps > 0 else 0.0
+                # Extraer cuadro
+                cap.set(cv2.CAP_PROP_POS_FRAMES, calib_frame_idx)
+                ret, frame_bgr = cap.read()
+                cap.release()
 
+                if not ret or frame_bgr is None:
+                    st.error("No se pudo cargar el cuadro seleccionado del video.")
+                else:
+                    p1 = st.session_state.get("calib_p1")
+                    p2 = st.session_state.get("calib_p2")
+                    target = st.session_state.get("calib_target", "P1")
+
+                    # Botones de control para seleccionar qué punto marcar
+                    c_btn1, c_btn2, c_color, c_btn_rst = st.columns([1, 1, 1.2, 1])
+                    with c_btn1:
+                        p1_label = f"🎯 Marcar P1 {p1 if p1 else '(Extremo A)'}"
+                        if st.button(p1_label, type="primary" if target == "P1" else "secondary", width="stretch"):
+                            st.session_state["calib_target"] = "P1"
+                            st.rerun()
+                    with c_btn2:
+                        p2_label = f"🎯 Marcar P2 {p2 if p2 else '(Extremo B)'}"
+                        if st.button(p2_label, type="primary" if target == "P2" else "secondary", width="stretch"):
+                            st.session_state["calib_target"] = "P2"
+                            st.rerun()
+                    with c_color:
+                        if st.button(
+                            "💧 Elegir color",
+                            type="primary" if target == "COLOR" else "secondary",
+                            width="stretch",
+                            disabled=mode != "hsv",
+                            help="Activá esta opción y hacé clic sobre el marcador para configurar el rango HSV.",
+                        ):
+                            st.session_state["calib_target"] = "COLOR"
+                            st.rerun()
+                    with c_btn_rst:
+                        if st.button("🔄 Borrar puntos P1/P2", width="stretch"):
+                            _clear_calibration_points(reset_distance=not manual_calibration)
+                            st.rerun()
+
+                    # Cartel informativo del estado
+                    if target == "COLOR":
+                        st.info("💧 Modo cuentagotas: hacé clic sobre el marcador en la imagen.")
+                    elif p1 is None and p2 is None:
+                        st.info("👉 **Hacé click sobre la imagen** para marcar el primer extremo (**P1**).")
+                    elif p1 is not None and p2 is None:
+                        st.info(f"👉 **P1 fijado en {p1}**. Hacé click sobre la imagen para marcar el segundo extremo (**P2**).")
+                    elif p1 is not None and p2 is not None:
+                        dist_px_now = float(np.hypot(p2[0] - p1[0], p2[1] - p1[1]))
+                        st.success(
+                            f"✅ **Patrón medido:** P1={p1}, P2={p2} ➔ **{dist_px_now:.1f} píxeles**. "
+                            f"(Modo actual: haciendo click moverás **{target}**)"
+                        )
+                    else:
+                        st.warning("P2 quedó marcado sin P1. Borrá los puntos y volvé a marcar el patrón.")
+                    if manual_calibration:
+                        st.caption(
+                            "La escala manual de la barra lateral tiene prioridad sobre los puntos marcados."
+                        )
+
+                    # Generar overlay visual sobre el cuadro
+                    vis_frame = frame_bgr.copy()
+                    if p1 is not None:
+                        cv2.circle(vis_frame, p1, 7, (0, 255, 255), -1)
+                        cv2.circle(vis_frame, p1, 10, (0, 0, 0), 2)
+                        cv2.putText(vis_frame, "P1", (p1[0] + 10, p1[1] - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
+
+                    if p2 is not None:
+                        cv2.circle(vis_frame, p2, 7, (0, 255, 0), -1)
+                        cv2.circle(vis_frame, p2, 10, (0, 0, 0), 2)
+                        cv2.putText(vis_frame, "P2", (p2[0] + 10, p2[1] - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
+
+                    if p1 is not None and p2 is not None:
+                        cv2.line(vis_frame, p1, p2, (0, 255, 0), 3)
+                        d_px = float(np.hypot(p2[0] - p1[0], p2[1] - p1[1]))
+                        mx, my = (p1[0] + p2[0]) // 2, (p1[1] + p2[1]) // 2
+                        cv2.putText(vis_frame, f"{d_px:.1f} px", (mx + 12, my - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 0), 2)
+
+                    vis_rgb = cv2.cvtColor(vis_frame, cv2.COLOR_BGR2RGB)
+
+                    # Componente interactivo para capturar clicks sobre la imagen
+                    click = streamlit_image_coordinates(
+                        vis_rgb,
+                        width="stretch",
+                        cursor="crosshair",
+                        image_format="JPEG",
+                        jpeg_quality=85,
+                        key="calib_click_canvas",
+                    )
+
+                    # Procesar click si ocurrió
+                    if click is not None and "unix_time" in click:
+                        ts = click["unix_time"]
+                        if ts != st.session_state.get("last_click_ts"):
+                            st.session_state["last_click_ts"] = ts
+                            orig_h, orig_w = frame_bgr.shape[:2]
+                            rend_w = click.get("width", orig_w)
+                            rend_h = click.get("height", orig_h)
+                            if rend_w and rend_h and rend_w > 0 and rend_h > 0:
+                                cx = int(round(click["x"] * (orig_w / float(rend_w))))
+                                cy = int(round(click["y"] * (orig_h / float(rend_h))))
+                            else:
+                                cx = int(round(click["x"]))
+                                cy = int(round(click["y"]))
+                            cx = max(0, min(orig_w - 1, cx))
+                            cy = max(0, min(orig_h - 1, cy))
+
+                            current_target = st.session_state.get("calib_target", "P1")
+                            if current_target == "COLOR":
+                                sample = frame_bgr[
+                                    max(0, cy - 4):min(orig_h, cy + 5),
+                                    max(0, cx - 4):min(orig_w, cx + 5),
+                                ]
+                                sample_hsv = cv2.cvtColor(sample, cv2.COLOR_BGR2HSV)
+                                h, s, v = (
+                                    int(round(float(value)))
+                                    for value in np.median(sample_hsv.reshape(-1, 3), axis=0)
+                                )
+                                if h <= 10 or h >= 170:
+                                    sampled_preset = "red"
+                                    lower = (0, 70, 50)
+                                    upper = (12, 255, 255)
+                                else:
+                                    sampled_preset = "custom"
+                                    lower = (max(0, h - 10), max(0, s - 80), max(0, v - 80))
+                                    upper = (min(179, h + 10), 255, 255)
+                                st.session_state["_pending_color_update"] = {
+                                    "color_preset": sampled_preset,
+                                    "hsv_lower": lower,
+                                    "hsv_upper": upper,
+                                    "info": f"Color muestreado en ({cx}, {cy}) · HSV ({h}, {s}, {v})",
+                                }
+                                st.session_state["calib_target"] = "P1" if p1 is None else "P2"
+                                st.rerun()
+                            elif current_target == "P1":
+                                st.session_state["calib_p1"] = (cx, cy)
+                                # Si P2 aún no estaba fijado, avanzar automáticamente a P2
+                                if st.session_state.get("calib_p2") is None:
+                                    st.session_state["calib_target"] = "P2"
+                            else:
+                                st.session_state["calib_p2"] = (cx, cy)
+
+                            # Si ambos puntos ya están marcados, calcular y guardar la distancia en px
+                            p1_cur = st.session_state.get("calib_p1")
+                            p2_cur = st.session_state.get("calib_p2")
+                            if p1_cur is not None and p2_cur is not None:
+                                calc_dist = float(np.hypot(p2_cur[0] - p1_cur[0], p2_cur[1] - p1_cur[1]))
+                                st.session_state["calib_pixel_dist"] = round(calc_dist, 1)
+
+                            st.rerun()
+
+                    # Botón de procesamiento al alcance inmediato debajo de la imagen de calibración
+                    _render_video_action_bar(
+                        active_video_path=active_video_path,
+                        is_calibrated=is_calibrated,
+                        has_results=has_results,
+                        disabled_yolo=disabled_yolo,
+                        position="canvas",
+                    )
+
+                    # Si ambos puntos están marcados, permitir ajustar la longitud real en cm
+                    if p1 is not None and p2 is not None:
+                        st.markdown("---")
+                        c_cm, c_sc = st.columns([1, 2])
+                        with c_cm:
+                            if manual_calibration:
+                                st.metric(
+                                    "Longitud real manual",
+                                    f"{float(st.session_state['calib_real_dist']) * 100:.1f} cm",
+                                )
+                            else:
+                                cm_val = st.number_input(
+                                    "Longitud física del patrón (cm):",
+                                    min_value=0.5,
+                                    value=float(st.session_state.get("calib_real_dist", 0.10) * 100.0),
+                                    step=1.0,
+                                    format="%.1f",
+                                    help="Ejemplo: si usaron un papel de 10 cm, ingresar 10.0.",
+                                )
+                                st.session_state["calib_real_dist"] = cm_val / 100.0
+                        with c_sc:
+                            scale_val, sigma_scale_val = calculate_scale(
+                                pixel_distance=float(st.session_state["calib_pixel_dist"]),
+                                real_distance_meters=float(st.session_state["calib_real_dist"]),
+                                pixel_uncertainty=float(pixel_uncert),
+                                real_uncertainty_meters=float(real_uncert),
+                            )
+                            st.metric(
+                                "Factor de escala calibrado",
+                                f"{scale_val:.2f} px/m",
+                                f"± {sigma_scale_val:.2f} px/m",
+                            )
+
+                    st.markdown("---")
+                    st.markdown("##### 🔍 Vista previa del seguimiento")
+                    if mode == "hsv":
+                        if st.session_state.get("color_pick_info"):
+                            st.caption(st.session_state["color_pick_info"])
+                        preview_rgb, detection = build_hsv_preview(
+                            frame_bgr,
+                            color_preset,
+                            hsv_lower,
+                            hsv_upper,
+                        )
+                        preview_col, detection_col = st.columns([1.5, 1])
+                        with preview_col:
+                            st.image(
+                                preview_rgb,
+                                width="stretch",
+                                caption="Máscara de color resaltada y centroide detectado",
+                            )
+                        with detection_col:
+                            if detection is None:
+                                st.warning(
+                                    "No se detectó el marcador en este cuadro. "
+                                    "Elegí el color con clic o ajustá el rango HSV en la barra lateral."
+                                )
+                            else:
+                                cx, cy, area, sigma_px = detection
+                                st.success(
+                                    f"Marcador detectado en ({cx:.1f}, {cy:.1f}) px."
+                                )
+                                st.metric("Área detectada", f"{area:.0f} px²")
+                                st.caption(f"Incerteza espacial estimada: ±{sigma_px:.1f} px.")
+                    else:
+                        st.info(
+                            "La vista previa de color no aplica al modo YOLO; "
+                            "la detección se ejecutará al procesar el video."
+                        )
+
+            # Renderizar resultados persistidos
+            if st.session_state.get("pipeline_results") is not None:
+                st.divider()
+                r_title, r_clear = st.columns([3, 1])
+                with r_title:
+                    st.markdown("#### 📈 Resultados del análisis")
+                with r_clear:
+                    if st.button("🗑️ Limpiar resultados", width="stretch", key="clear_results_header"):
+                        _clear_result_report(st.session_state.get("pipeline_results"))
+                        st.session_state["pipeline_results"] = None
+                        st.rerun()
+                render_results(st.session_state["pipeline_results"])
+
+        else:
+            st.info(
+                "Subí un video o elegí uno existente para empezar. También podés probar primero "
+                "la demo sintética, que ejecuta los pipelines completos sin necesitar una filmación."
+            )
+
+    if tab_demo.open:
         st.markdown(
-            '<div class="meta-strip">'
-            f'<span class="meta-chip">📹 <b>{os.path.basename(active_video_path)}</b></span>'
-            f'<span class="meta-chip">🖥️ <b>{v_width} × {v_height}</b> px</span>'
-            f'<span class="meta-chip">🎞️ <b>{total_frames}</b> cuadros</span>'
-            f'<span class="meta-chip">⏱️ <b>{fps:.1f}</b> FPS · {duration_s:.1f} s</span>'
+            '<div class="status-pill status-info">'
+            "🧪 <b>Laboratorio virtual:</b> ejecuta las mismas etapas del análisis real "
+            "sobre videos sintéticos; valida el movimiento circular con Tracker y la caída "
+            "libre con el valor de g de referencia."
             "</div>",
             unsafe_allow_html=True,
         )
+        demo_motion = st.radio(
+            "Tipo de movimiento sintético",
+            options=["circular", "caida_libre"],
+            format_func=lambda value: "Movimiento circular" if value == "circular" else "Caída libre",
+            horizontal=True,
+            key="demo_motion_type",
+        )
 
-        disabled_yolo = mode == "yolo" and not HAS_YOLO
+        if demo_motion == "circular":
+            d1, d2, d3, d4 = st.columns(4)
+            with d1:
+                demo_radius = st.slider("Radio R (m)", 0.10, 0.28, 0.25, 0.01, key="demo_radius")
+            with d2:
+                demo_omega = st.slider("Velocidad angular ω (rad/s)", 1.0, 8.0, 3.5, 0.25, key="demo_omega")
+            with d3:
+                demo_duration = st.slider("Duración (s)", 3.0, 10.0, 6.0, 1.0, key="demo_duration")
+            with d4:
+                demo_noise = st.slider("Ruido σ (px)", 0.0, 3.0, 0.8, 0.2, key="demo_noise")
+        else:
+            d1, d2, d3 = st.columns(3)
+            with d1:
+                demo_height = st.slider("Altura inicial y₀ (m)", 0.8, 2.2, 1.6, 0.1, key="demo_height")
+            with d2:
+                demo_initial_velocity = st.slider("Velocidad inicial v₀ (m/s)", -1.0, 1.0, 0.0, 0.1, key="demo_initial_velocity")
+            with d3:
+                demo_noise = st.slider("Ruido σ (px)", 0.0, 3.0, 0.7, 0.1, key="demo_free_noise")
 
-        st.markdown("#### 📐 Paso 2 · Calibrar escala y revisar seguimiento")
-        with st.expander("Calibración interactiva de escala (2 clics)", expanded=not has_results):
-            st.write(
-                "1. Deslizá para elegir un cuadro donde el patrón de referencia (ej. el cartel de **10 cm**) esté visible y nítido.\n"
-                "2. Hacé **click sobre la imagen** para marcar el **extremo A (P1)** y luego el **extremo B (P2)**.\n"
-                "3. Podés alternar qué extremo mover con los botones o reiniciar la selección."
+        c_run_demo, c_clear_demo = st.columns([3, 1])
+        with c_run_demo:
+            if st.button(
+                "🧪 Generar y ejecutar demo sintética",
+                type="primary",
+                width="stretch",
+                key="run_synthetic_demo",
+            ):
+                try:
+                    if demo_motion == "circular":
+                        from scripts.generate_synthetic_video import generate_synthetic_circular_video
+
+                        with st.spinner("Generando video circular sintético..."):
+                            generate_synthetic_circular_video(
+                                output_video_path=DEMO_VIDEO,
+                                output_csv_path=DEMO_GROUND_TRUTH,
+                                duration_sec=float(demo_duration),
+                                fps=30.0,
+                                radius_meters=float(demo_radius),
+                                omega_rad_s=float(demo_omega),
+                                scale_px_per_m=1200.0,
+                                noise_std_px=float(demo_noise),
+                            )
+                        demo_kwargs = base_kwargs(DEMO_VIDEO, DEMO_GROUND_TRUTH)
+                        demo_kwargs.update(
+                            pixel_dist=240.0,
+                            real_dist=0.20,
+                            color_preset="orange",
+                            motion_type="circular_horizontal",
+                        )
+                    else:
+                        from scripts.generate_synthetic_falling_ball import generate_synthetic_falling_ball
+
+                        with st.spinner("Generando video de caída libre..."):
+                            generate_synthetic_falling_ball(
+                                output_video_path=DEMO_FREE_FALL_VIDEO,
+                                output_csv_path=DEMO_FREE_FALL_GROUND_TRUTH,
+                                fps=30.0,
+                                scale_px_per_m=650.0,
+                                y0_meters=float(demo_height),
+                                v0_meters_s=float(demo_initial_velocity),
+                                noise_std_px=float(demo_noise),
+                                simulate_motion_blur=True,
+                            )
+                        demo_kwargs = base_kwargs(DEMO_FREE_FALL_VIDEO, None)
+                        demo_kwargs.update(
+                            pixel_dist=325.0,
+                            real_dist=0.50,
+                            color_preset="orange",
+                            motion_type="caida_libre",
+                            min_height_m=0.20,
+                        )
+                    demo_kwargs["mode"] = "hsv"
+                    demo_result = run_with_progress(**demo_kwargs)
+                    _clear_result_report(st.session_state.get("demo_results"))
+                    demo_result["analysis_id"] = uuid.uuid4().hex
+                    _clear_result_report(demo_result)
+                    st.session_state["demo_results"] = demo_result
+                    st.rerun()
+                except Exception as exc:  # noqa: BLE001
+                    st.error(f"Falló la ejecución de la demo: {exc}")
+
+        with c_clear_demo:
+            if st.session_state.get("demo_results") is not None:
+                if st.button("🗑️ Limpiar demo", width="stretch", key="clear_synthetic_demo"):
+                    _clear_result_report(st.session_state.get("demo_results"))
+                    st.session_state["demo_results"] = None
+                    st.rerun()
+
+        if st.session_state.get("demo_results") is not None:
+            st.divider()
+            st.markdown("#### 📈 Resultados de la demo")
+            render_results(st.session_state["demo_results"])
+
+    if tab_guide.open:
+        guide_left, guide_right = st.columns(2, gap="large")
+        with guide_left:
+            st.markdown("### 📸 Cómo analizar un video")
+            st.markdown(
+                """
+                1. Elegí el tipo de movimiento y configurá el método de seguimiento en la barra lateral.
+                2. Subí una filmación `.mp4`, `.avi` o `.mov`, o reutilizá una que ya esté cargada.
+                3. Calibrá la escala con dos clics o ingresá una escala manual en la barra lateral.
+                4. Verificá la vista previa del marcador HSV cuando uses ese método de seguimiento.
+                5. En movimientos circulares, podés cargar datos de Tracker como referencia opcional.
+                6. Ejecutá el análisis, revisá las pestañas de métricas, artefactos, validación, fuerzas e informe, y consultá en el chat lateral sin cambiar de pantalla.
+                """
+            )
+        with guide_right:
+            st.markdown("### 📐 Qué calcula el agente")
+            st.markdown(
+                """
+                - **Cinemática:** movimiento circular o caída libre, con parámetros ajustados e incertidumbres.
+                - **Seguimiento:** detección por color HSV o YOLO; la vista previa visual está disponible para HSV.
+                - **Fuerzas:** resultante y fuerzas inferidas según el modelo de contacto elegido. Sin masa,
+                  las magnitudes se presentan en N/kg.
+                - **Validación:** Tracker opcional para movimiento circular; en caída libre se compara g con referencia.
+                - **Artefactos:** dashboard, video anotado y diagrama de cuerpo libre cuando corresponde.
+                - **Informe y asistencia:** generación de informe y chat con el modelo local mediante Ollama.
+                """
             )
 
-            max_frame = max(0, total_frames - 1)
-            if "calib_frame_slider" in st.session_state:
-                st.session_state["calib_frame_slider"] = min(
-                    max(0, int(st.session_state["calib_frame_slider"])),
-                    max_frame,
-                )
-            frame_nav = st.columns([0.55, 0.55, 0.55, 3.2, 0.55, 1.0])
-            with frame_nav[0]:
-                st.button(
-                    "⏮",
-                    help="Retroceder 10 cuadros",
-                    key="frame_minus_10",
-                    width="stretch",
-                    on_click=_move_calibration_frame,
-                    args=(-10, max_frame),
-                )
-            with frame_nav[1]:
-                st.button(
-                    "◀",
-                    help="Retroceder 1 cuadro",
-                    key="frame_minus_1",
-                    width="stretch",
-                    on_click=_move_calibration_frame,
-                    args=(-1, max_frame),
-                )
-            with frame_nav[2]:
-                st.button(
-                    "▶",
-                    help="Avanzar 1 cuadro",
-                    key="frame_plus_1",
-                    width="stretch",
-                    on_click=_move_calibration_frame,
-                    args=(1, max_frame),
-                )
-            with frame_nav[3]:
-                calib_frame_idx = st.slider(
-                    "Seleccionar cuadro del video (Frame Scrubber):",
-                    min_value=0,
-                    max_value=max_frame,
-                    value=min(st.session_state.get("calib_frame_idx", 0), max_frame),
-                    step=1,
-                    key="calib_frame_slider",
-                )
-                st.session_state["calib_frame_idx"] = calib_frame_idx
-            with frame_nav[4]:
-                st.button(
-                    "+10",
-                    help="Avanzar 10 cuadros",
-                    key="frame_next_10",
-                    width="stretch",
-                    on_click=_move_calibration_frame,
-                    args=(10, max_frame),
-                )
-            with frame_nav[5]:
-                st.metric("Cuadro actual", f"#{calib_frame_idx}", f"{calib_frame_idx / fps:.2f} s")
-
-            # Extraer cuadro
-            cap.set(cv2.CAP_PROP_POS_FRAMES, calib_frame_idx)
-            ret, frame_bgr = cap.read()
-            cap.release()
-
-            if not ret or frame_bgr is None:
-                st.error("No se pudo cargar el cuadro seleccionado del video.")
-            else:
-                p1 = st.session_state.get("calib_p1")
-                p2 = st.session_state.get("calib_p2")
-                target = st.session_state.get("calib_target", "P1")
-
-                # Botones de control para seleccionar qué punto marcar
-                c_btn1, c_btn2, c_color, c_btn_rst = st.columns([1, 1, 1.2, 1])
-                with c_btn1:
-                    p1_label = f"🎯 Marcar P1 {p1 if p1 else '(Extremo A)'}"
-                    if st.button(p1_label, type="primary" if target == "P1" else "secondary", width="stretch"):
-                        st.session_state["calib_target"] = "P1"
-                        st.rerun()
-                with c_btn2:
-                    p2_label = f"🎯 Marcar P2 {p2 if p2 else '(Extremo B)'}"
-                    if st.button(p2_label, type="primary" if target == "P2" else "secondary", width="stretch"):
-                        st.session_state["calib_target"] = "P2"
-                        st.rerun()
-                with c_color:
-                    if st.button(
-                        "💧 Elegir color",
-                        type="primary" if target == "COLOR" else "secondary",
-                        width="stretch",
-                        disabled=mode != "hsv",
-                        help="Activá esta opción y hacé clic sobre el marcador para configurar el rango HSV.",
-                    ):
-                        st.session_state["calib_target"] = "COLOR"
-                        st.rerun()
-                with c_btn_rst:
-                    if st.button("🔄 Borrar puntos P1/P2", width="stretch"):
-                        _clear_calibration_points(reset_distance=not manual_calibration)
-                        st.rerun()
-
-                # Cartel informativo del estado
-                if target == "COLOR":
-                    st.info("💧 Modo cuentagotas: hacé clic sobre el marcador en la imagen.")
-                elif p1 is None and p2 is None:
-                    st.info("👉 **Hacé click sobre la imagen** para marcar el primer extremo (**P1**).")
-                elif p1 is not None and p2 is None:
-                    st.info(f"👉 **P1 fijado en {p1}**. Hacé click sobre la imagen para marcar el segundo extremo (**P2**).")
-                elif p1 is not None and p2 is not None:
-                    dist_px_now = float(np.hypot(p2[0] - p1[0], p2[1] - p1[1]))
-                    st.success(
-                        f"✅ **Patrón medido:** P1={p1}, P2={p2} ➔ **{dist_px_now:.1f} píxeles**. "
-                        f"(Modo actual: haciendo click moverás **{target}**)"
-                    )
-                else:
-                    st.warning("P2 quedó marcado sin P1. Borrá los puntos y volvé a marcar el patrón.")
-                if manual_calibration:
-                    st.caption(
-                        "La escala manual de la barra lateral tiene prioridad sobre los puntos marcados."
-                    )
-
-                # Generar overlay visual sobre el cuadro
-                vis_frame = frame_bgr.copy()
-                if p1 is not None:
-                    cv2.circle(vis_frame, p1, 7, (0, 255, 255), -1)
-                    cv2.circle(vis_frame, p1, 10, (0, 0, 0), 2)
-                    cv2.putText(vis_frame, "P1", (p1[0] + 10, p1[1] - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
-
-                if p2 is not None:
-                    cv2.circle(vis_frame, p2, 7, (0, 255, 0), -1)
-                    cv2.circle(vis_frame, p2, 10, (0, 0, 0), 2)
-                    cv2.putText(vis_frame, "P2", (p2[0] + 10, p2[1] - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
-
-                if p1 is not None and p2 is not None:
-                    cv2.line(vis_frame, p1, p2, (0, 255, 0), 3)
-                    d_px = float(np.hypot(p2[0] - p1[0], p2[1] - p1[1]))
-                    mx, my = (p1[0] + p2[0]) // 2, (p1[1] + p2[1]) // 2
-                    cv2.putText(vis_frame, f"{d_px:.1f} px", (mx + 12, my - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 0), 2)
-
-                vis_rgb = cv2.cvtColor(vis_frame, cv2.COLOR_BGR2RGB)
-
-                # Componente interactivo para capturar clicks sobre la imagen
-                click = streamlit_image_coordinates(
-                    vis_rgb,
-                    width="stretch",
-                    cursor="crosshair",
-                    image_format="JPEG",
-                    jpeg_quality=85,
-                    key="calib_click_canvas",
-                )
-
-                # Procesar click si ocurrió
-                if click is not None and "unix_time" in click:
-                    ts = click["unix_time"]
-                    if ts != st.session_state.get("last_click_ts"):
-                        st.session_state["last_click_ts"] = ts
-                        orig_h, orig_w = frame_bgr.shape[:2]
-                        rend_w = click.get("width", orig_w)
-                        rend_h = click.get("height", orig_h)
-                        if rend_w and rend_h and rend_w > 0 and rend_h > 0:
-                            cx = int(round(click["x"] * (orig_w / float(rend_w))))
-                            cy = int(round(click["y"] * (orig_h / float(rend_h))))
-                        else:
-                            cx = int(round(click["x"]))
-                            cy = int(round(click["y"]))
-                        cx = max(0, min(orig_w - 1, cx))
-                        cy = max(0, min(orig_h - 1, cy))
-
-                        current_target = st.session_state.get("calib_target", "P1")
-                        if current_target == "COLOR":
-                            sample = frame_bgr[
-                                max(0, cy - 4):min(orig_h, cy + 5),
-                                max(0, cx - 4):min(orig_w, cx + 5),
-                            ]
-                            sample_hsv = cv2.cvtColor(sample, cv2.COLOR_BGR2HSV)
-                            h, s, v = (
-                                int(round(float(value)))
-                                for value in np.median(sample_hsv.reshape(-1, 3), axis=0)
-                            )
-                            if h <= 10 or h >= 170:
-                                sampled_preset = "red"
-                                lower = (0, 70, 50)
-                                upper = (12, 255, 255)
-                            else:
-                                sampled_preset = "custom"
-                                lower = (max(0, h - 10), max(0, s - 80), max(0, v - 80))
-                                upper = (min(179, h + 10), 255, 255)
-                            st.session_state["_pending_color_update"] = {
-                                "color_preset": sampled_preset,
-                                "hsv_lower": lower,
-                                "hsv_upper": upper,
-                                "info": f"Color muestreado en ({cx}, {cy}) · HSV ({h}, {s}, {v})",
-                            }
-                            st.session_state["calib_target"] = "P1" if p1 is None else "P2"
-                            st.rerun()
-                        elif current_target == "P1":
-                            st.session_state["calib_p1"] = (cx, cy)
-                            # Si P2 aún no estaba fijado, avanzar automáticamente a P2
-                            if st.session_state.get("calib_p2") is None:
-                                st.session_state["calib_target"] = "P2"
-                        else:
-                            st.session_state["calib_p2"] = (cx, cy)
-
-                        # Si ambos puntos ya están marcados, calcular y guardar la distancia en px
-                        p1_cur = st.session_state.get("calib_p1")
-                        p2_cur = st.session_state.get("calib_p2")
-                        if p1_cur is not None and p2_cur is not None:
-                            calc_dist = float(np.hypot(p2_cur[0] - p1_cur[0], p2_cur[1] - p1_cur[1]))
-                            st.session_state["calib_pixel_dist"] = round(calc_dist, 1)
-
-                        st.rerun()
-
-                # Botón de procesamiento al alcance inmediato debajo de la imagen de calibración
-                _render_video_action_bar(
-                    active_video_path=active_video_path,
-                    is_calibrated=is_calibrated,
-                    has_results=has_results,
-                    disabled_yolo=disabled_yolo,
-                    position="canvas",
-                )
-
-                # Si ambos puntos están marcados, permitir ajustar la longitud real en cm
-                if p1 is not None and p2 is not None:
-                    st.markdown("---")
-                    c_cm, c_sc = st.columns([1, 2])
-                    with c_cm:
-                        if manual_calibration:
-                            st.metric(
-                                "Longitud real manual",
-                                f"{float(st.session_state['calib_real_dist']) * 100:.1f} cm",
-                            )
-                        else:
-                            cm_val = st.number_input(
-                                "Longitud física del patrón (cm):",
-                                min_value=0.5,
-                                value=float(st.session_state.get("calib_real_dist", 0.10) * 100.0),
-                                step=1.0,
-                                format="%.1f",
-                                help="Ejemplo: si usaron un papel de 10 cm, ingresar 10.0.",
-                            )
-                            st.session_state["calib_real_dist"] = cm_val / 100.0
-                    with c_sc:
-                        scale_val, sigma_scale_val = calculate_scale(
-                            pixel_distance=float(st.session_state["calib_pixel_dist"]),
-                            real_distance_meters=float(st.session_state["calib_real_dist"]),
-                            pixel_uncertainty=float(pixel_uncert),
-                            real_uncertainty_meters=float(real_uncert),
-                        )
-                        st.metric(
-                            "Factor de escala calibrado",
-                            f"{scale_val:.2f} px/m",
-                            f"± {sigma_scale_val:.2f} px/m",
-                        )
-
-                st.markdown("---")
-                st.markdown("##### 🔍 Vista previa del seguimiento")
-                if mode == "hsv":
-                    if st.session_state.get("color_pick_info"):
-                        st.caption(st.session_state["color_pick_info"])
-                    preview_rgb, detection = build_hsv_preview(
-                        frame_bgr,
-                        color_preset,
-                        hsv_lower,
-                        hsv_upper,
-                    )
-                    preview_col, detection_col = st.columns([1.5, 1])
-                    with preview_col:
-                        st.image(
-                            preview_rgb,
-                            width="stretch",
-                            caption="Máscara de color resaltada y centroide detectado",
-                        )
-                    with detection_col:
-                        if detection is None:
-                            st.warning(
-                                "No se detectó el marcador en este cuadro. "
-                                "Elegí el color con clic o ajustá el rango HSV en la barra lateral."
-                            )
-                        else:
-                            cx, cy, area, sigma_px = detection
-                            st.success(
-                                f"Marcador detectado en ({cx:.1f}, {cy:.1f}) px."
-                            )
-                            st.metric("Área detectada", f"{area:.0f} px²")
-                            st.caption(f"Incerteza espacial estimada: ±{sigma_px:.1f} px.")
-                else:
-                    st.info(
-                        "La vista previa de color no aplica al modo YOLO; "
-                        "la detección se ejecutará al procesar el video."
-                    )
-
-        # Renderizar resultados persistidos
-        if st.session_state.get("pipeline_results") is not None:
-            st.divider()
-            r_title, r_clear = st.columns([3, 1])
-            with r_title:
-                st.markdown("#### 📈 Resultados del análisis")
-            with r_clear:
-                if st.button("🗑️ Limpiar resultados", width="stretch", key="clear_results_header"):
-                    _clear_result_report(st.session_state.get("pipeline_results"))
-                    st.session_state["pipeline_results"] = None
-                    st.rerun()
-            render_results(st.session_state["pipeline_results"])
-
-    else:
-        st.info(
-            "Subí un video o elegí uno existente para empezar. También podés probar primero "
-            "la demo sintética, que ejecuta los pipelines completos sin necesitar una filmación."
-        )
-
-if tab_demo.open:
-    st.markdown(
-        '<div class="status-pill status-info">'
-        "🧪 <b>Laboratorio virtual:</b> ejecuta las mismas etapas del análisis real "
-        "sobre videos sintéticos; valida el movimiento circular con Tracker y la caída "
-        "libre con el valor de g de referencia."
-        "</div>",
-        unsafe_allow_html=True,
-    )
-    demo_motion = st.radio(
-        "Tipo de movimiento sintético",
-        options=["circular", "caida_libre"],
-        format_func=lambda value: "Movimiento circular" if value == "circular" else "Caída libre",
-        horizontal=True,
-        key="demo_motion_type",
-    )
-
-    if demo_motion == "circular":
-        d1, d2, d3, d4 = st.columns(4)
-        with d1:
-            demo_radius = st.slider("Radio R (m)", 0.10, 0.28, 0.25, 0.01, key="demo_radius")
-        with d2:
-            demo_omega = st.slider("Velocidad angular ω (rad/s)", 1.0, 8.0, 3.5, 0.25, key="demo_omega")
-        with d3:
-            demo_duration = st.slider("Duración (s)", 3.0, 10.0, 6.0, 1.0, key="demo_duration")
-        with d4:
-            demo_noise = st.slider("Ruido σ (px)", 0.0, 3.0, 0.8, 0.2, key="demo_noise")
-    else:
-        d1, d2, d3 = st.columns(3)
-        with d1:
-            demo_height = st.slider("Altura inicial y₀ (m)", 0.8, 2.2, 1.6, 0.1, key="demo_height")
-        with d2:
-            demo_initial_velocity = st.slider("Velocidad inicial v₀ (m/s)", -1.0, 1.0, 0.0, 0.1, key="demo_initial_velocity")
-        with d3:
-            demo_noise = st.slider("Ruido σ (px)", 0.0, 3.0, 0.7, 0.1, key="demo_free_noise")
-
-    c_run_demo, c_clear_demo = st.columns([3, 1])
-    with c_run_demo:
-        if st.button(
-            "🧪 Generar y ejecutar demo sintética",
-            type="primary",
-            width="stretch",
-            key="run_synthetic_demo",
-        ):
-            try:
-                if demo_motion == "circular":
-                    from scripts.generate_synthetic_video import generate_synthetic_circular_video
-
-                    with st.spinner("Generando video circular sintético..."):
-                        generate_synthetic_circular_video(
-                            output_video_path=DEMO_VIDEO,
-                            output_csv_path=DEMO_GROUND_TRUTH,
-                            duration_sec=float(demo_duration),
-                            fps=30.0,
-                            radius_meters=float(demo_radius),
-                            omega_rad_s=float(demo_omega),
-                            scale_px_per_m=1200.0,
-                            noise_std_px=float(demo_noise),
-                        )
-                    demo_kwargs = base_kwargs(DEMO_VIDEO, DEMO_GROUND_TRUTH)
-                    demo_kwargs.update(
-                        pixel_dist=240.0,
-                        real_dist=0.20,
-                        color_preset="orange",
-                        motion_type="circular_horizontal",
-                    )
-                else:
-                    from scripts.generate_synthetic_falling_ball import generate_synthetic_falling_ball
-
-                    with st.spinner("Generando video de caída libre..."):
-                        generate_synthetic_falling_ball(
-                            output_video_path=DEMO_FREE_FALL_VIDEO,
-                            output_csv_path=DEMO_FREE_FALL_GROUND_TRUTH,
-                            fps=30.0,
-                            scale_px_per_m=650.0,
-                            y0_meters=float(demo_height),
-                            v0_meters_s=float(demo_initial_velocity),
-                            noise_std_px=float(demo_noise),
-                            simulate_motion_blur=True,
-                        )
-                    demo_kwargs = base_kwargs(DEMO_FREE_FALL_VIDEO, None)
-                    demo_kwargs.update(
-                        pixel_dist=325.0,
-                        real_dist=0.50,
-                        color_preset="orange",
-                        motion_type="caida_libre",
-                        min_height_m=0.20,
-                    )
-                demo_kwargs["mode"] = "hsv"
-                demo_result = run_with_progress(**demo_kwargs)
-                _clear_result_report(st.session_state.get("demo_results"))
-                demo_result["analysis_id"] = uuid.uuid4().hex
-                _clear_result_report(demo_result)
-                st.session_state["demo_results"] = demo_result
-                st.rerun()
-            except Exception as exc:  # noqa: BLE001
-                st.error(f"Falló la ejecución de la demo: {exc}")
-
-    with c_clear_demo:
-        if st.session_state.get("demo_results") is not None:
-            if st.button("🗑️ Limpiar demo", width="stretch", key="clear_synthetic_demo"):
-                _clear_result_report(st.session_state.get("demo_results"))
-                st.session_state["demo_results"] = None
-                st.rerun()
-
-    if st.session_state.get("demo_results") is not None:
-        st.divider()
-        st.markdown("#### 📈 Resultados de la demo")
-        render_results(st.session_state["demo_results"])
-
-if tab_guide.open:
-    guide_left, guide_right = st.columns(2, gap="large")
-    with guide_left:
-        st.markdown("### 📸 Cómo analizar un video")
-        st.markdown(
-            """
-            1. Elegí el tipo de movimiento y configurá el método de seguimiento en la barra lateral.
-            2. Subí una filmación `.mp4`, `.avi` o `.mov`, o reutilizá una que ya esté cargada.
-            3. Calibrá la escala con dos clics o ingresá una escala manual en la barra lateral.
-            4. Verificá la vista previa del marcador HSV cuando uses ese método de seguimiento.
-            5. En movimientos circulares, podés cargar datos de Tracker como referencia opcional.
-            6. Ejecutá el análisis y revisá las pestañas de métricas, artefactos, validación,
-               fuerzas e informe.
-            """
-        )
-    with guide_right:
-        st.markdown("### 📐 Qué calcula el agente")
-        st.markdown(
-            """
-            - **Cinemática:** movimiento circular o caída libre, con parámetros ajustados e incertidumbres.
-            - **Seguimiento:** detección por color HSV o YOLO; la vista previa visual está disponible para HSV.
-            - **Fuerzas:** resultante y fuerzas inferidas según el modelo de contacto elegido. Sin masa,
-              las magnitudes se presentan en N/kg.
-            - **Validación:** Tracker opcional para movimiento circular; en caída libre se compara g con referencia.
-            - **Artefactos:** dashboard, video anotado y diagrama de cuerpo libre cuando corresponde.
-            - **Informe y asistencia:** generación de informe y chat con el modelo local mediante Ollama.
-            """
-        )
-
-if tab_chat.open:
-    render_assistant_chat()
+if chat_col is not None:
+    with chat_col:
+        with st.container(border=True):
+            render_assistant_chat()

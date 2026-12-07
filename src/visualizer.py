@@ -115,54 +115,287 @@ def _summary_lines(
     return "\n".join(lines)
 
 
+def _group_parallel_arrows(
+    arrows: list[Dict[str, Any]],
+    scale_ref: float,
+    angle_tol_rad: float = 0.14,
+) -> list[Dict[str, Any]]:
+    """Prepara flechas con desplazamiento lateral cuando dos vectores coinciden en dirección."""
+    prepared: list[Dict[str, Any]] = []
+    for idx, arrow in enumerate(arrows):
+        fx = float(arrow.get("fx", 0.0))
+        fy = float(arrow.get("fy", 0.0))
+        mag = sqrt(fx ** 2 + fy ** 2)
+        angle = float(np.arctan2(fy, fx)) if mag > 1e-12 else 0.0
+        prepared.append({
+            "idx": idx,
+            "label": str(arrow.get("label", "")),
+            "kind": str(arrow.get("kind", "")),
+            "unit": str(arrow.get("unit", "")),
+            "fx": fx,
+            "fy": fy,
+            "mag": mag,
+            "angle": angle,
+            "sx": 0.0,
+            "sy": 0.0,
+            "tx": fx,
+            "ty": fy,
+            "side_bias": 0.0,
+        })
+
+    # Agrupar vectores no nulos con dirección prácticamente coincidente.
+    used = set()
+    offset_step = 0.036 * scale_ref
+    for i, item in enumerate(prepared):
+        if i in used or item["mag"] <= 0.08 * scale_ref:
+            continue
+        group = [i]
+        for j in range(i + 1, len(prepared)):
+            other = prepared[j]
+            if j in used or other["mag"] <= 0.08 * scale_ref:
+                continue
+            d_ang = abs(np.arctan2(
+                np.sin(other["angle"] - item["angle"]),
+                np.cos(other["angle"] - item["angle"]),
+            ))
+            if d_ang <= angle_tol_rad:
+                group.append(j)
+        used.update(group)
+        if len(group) < 2:
+            continue
+
+        ux = float(np.cos(item["angle"]))
+        uy = float(np.sin(item["angle"]))
+        perp_x, perp_y = -uy, ux
+        mid = 0.5 * (len(group) - 1)
+        for pos, member_idx in enumerate(group):
+            shift_idx = pos - mid
+            shift = shift_idx * offset_step
+            entry = prepared[member_idx]
+            entry["sx"] = perp_x * shift
+            entry["sy"] = perp_y * shift
+            entry["tx"] = entry["sx"] + entry["fx"]
+            entry["ty"] = entry["sy"] + entry["fy"]
+            entry["side_bias"] = 1.0 if shift_idx >= 0 else -1.0
+
+    return prepared
+
+
+def _estimate_label_box(
+    cx: float,
+    cy: float,
+    text: str,
+    scale_ref: float,
+    fontsize: float,
+    compact: bool = False,
+) -> Tuple[float, float, float, float]:
+    """Estima (xmin, xmax, ymin, ymax) aproximado en coordenadas de datos."""
+    lines = text.splitlines() or [""]
+    max_chars = max(len(line) for line in lines)
+    font_factor = fontsize / 8.5
+    # En paneles compactos de dashboard el eje mide menos pulgadas, por lo que el texto ocupa más en datos.
+    panel_mult = 3.6 if compact else 1.25
+    width = max(
+        0.26 * scale_ref * panel_mult,
+        (max_chars * 0.024 + 0.08) * scale_ref * font_factor * panel_mult,
+    )
+    height = max(
+        0.14 * scale_ref * panel_mult,
+        (len(lines) * 0.072 + 0.07) * scale_ref * font_factor * panel_mult,
+    )
+    return (cx - 0.5 * width, cx + 0.5 * width, cy - 0.5 * height, cy + 0.5 * height)
+
+
+def _boxes_overlap_area(
+    a: Tuple[float, float, float, float],
+    b: Tuple[float, float, float, float],
+    pad: float,
+) -> float:
+    ox = max(0.0, min(a[1], b[1]) - max(a[0], b[0]) + pad)
+    oy = max(0.0, min(a[3], b[3]) - max(a[2], b[2]) + pad)
+    return ox * oy
+
+
+def _point_to_segment_dist(
+    px: float,
+    py: float,
+    ax0: float,
+    ay0: float,
+    ax1: float,
+    ay1: float,
+) -> float:
+    dx, dy = ax1 - ax0, ay1 - ay0
+    denom = dx * dx + dy * dy
+    if denom <= 1e-18:
+        return sqrt((px - ax0) ** 2 + (py - ay0) ** 2)
+    t = max(0.0, min(1.0, ((px - ax0) * dx + (py - ay0) * dy) / denom))
+    proj_x = ax0 + t * dx
+    proj_y = ay0 + t * dy
+    return sqrt((px - proj_x) ** 2 + (py - proj_y) ** 2)
+
+
+def _place_force_labels(
+    prepared: list[Dict[str, Any]],
+    scale_ref: float,
+    fontsize: float,
+    compact: bool = False,
+) -> list[Tuple[float, float, Tuple[float, float, float, float]]]:
+    """Ubica las etiquetas evitando superposición entre sí, el origen y las flechas."""
+    placed_boxes: list[Tuple[float, float, float, float]] = []
+    placements: list[Tuple[float, float, Tuple[float, float, float, float]]] = []
+    pad = (0.08 if compact else 0.05) * scale_ref
+
+    # Colocar primero las flechas grandes y luego las más pequeñas para aprovechar huecos libres.
+    order = sorted(range(len(prepared)), key=lambda idx: -prepared[idx]["mag"])
+    results_by_idx: Dict[int, Tuple[float, float, Tuple[float, float, float, float]]] = {}
+
+    for idx in order:
+        item = prepared[idx]
+        text = f"{item['label']}\n{item['mag']:.3g} {item['unit']}".strip()
+        base_angle = item["angle"]
+        is_tiny = item["mag"] < 0.16 * scale_ref
+        bias = item["side_bias"]
+
+        if bias > 0:
+            angle_offsets_deg = [30, 55, 12, 80, -28, 105, -60, 135]
+        elif bias < 0:
+            angle_offsets_deg = [-30, -55, -12, -80, 28, -105, 60, -135]
+        elif is_tiny:
+            angle_offsets_deg = [45, -45, 78, -78, 110, -110, 145, -145]
+        else:
+            angle_offsets_deg = [0, 28, -28, 55, -55, 82, -82, 112, -112]
+
+        radii = (
+            [0.50 * scale_ref, 0.78 * scale_ref, 1.05 * scale_ref]
+            if is_tiny
+            else [
+                max(item["mag"] + 0.24 * scale_ref, item["mag"] * 1.22),
+                max(item["mag"] + 0.55 * scale_ref, item["mag"] * 1.48),
+                max(item["mag"] + 0.90 * scale_ref, item["mag"] * 1.78),
+            ]
+        )
+
+        best_score = float("inf")
+        best_pos = (item["tx"], item["ty"])
+        best_box = _estimate_label_box(item["tx"], item["ty"], text, scale_ref, fontsize, compact=compact)
+
+        for rad in radii:
+            for deg in angle_offsets_deg:
+                ang = base_angle + np.deg2rad(deg)
+                cx = item["sx"] + rad * float(np.cos(ang))
+                cy = item["sy"] + rad * float(np.sin(ang))
+                box = _estimate_label_box(cx, cy, text, scale_ref, fontsize, compact=compact)
+
+                overlap_penalty = sum(
+                    _boxes_overlap_area(box, existing, pad) * 1200.0
+                    for existing in placed_boxes
+                )
+                origin_dist = sqrt(cx * cx + cy * cy)
+                origin_penalty = 120.0 * max(0.0, 0.30 * scale_ref - origin_dist) ** 2
+
+                shaft_penalty = 0.0
+                for other in prepared:
+                    dist_seg = _point_to_segment_dist(
+                        cx, cy, other["sx"], other["sy"], other["tx"], other["ty"]
+                    )
+                    clearance = (0.42 if compact else 0.24) * scale_ref
+                    if dist_seg < clearance:
+                        shaft_penalty += 120.0 * (clearance - dist_seg) ** 2
+
+                dist_from_tip = sqrt((cx - item["tx"]) ** 2 + (cy - item["ty"]) ** 2)
+                angle_penalty = 0.03 * abs(deg) * (0.01 * scale_ref)
+                score = overlap_penalty + origin_penalty + shaft_penalty + dist_from_tip + angle_penalty
+
+                if score < best_score:
+                    best_score = score
+                    best_pos = (cx, cy)
+                    best_box = box
+
+        placed_boxes.append(best_box)
+        results_by_idx[idx] = (best_pos[0], best_pos[1], best_box)
+
+    for idx in range(len(prepared)):
+        placements.append(results_by_idx[idx])
+    return placements
+
+
 def _draw_force_arrows(
     ax: Axes,
     diagram: Dict[str, Any],
+    compact: bool = False,
 ) -> None:
-    """Dibuja en ``ax`` las flechas del esquema de cuerpo libre."""
+    """Dibuja en ``ax`` las flechas del esquema de cuerpo libre sin superposiciones."""
     arrows = diagram.get("arrows", [])
-    point = diagram.get("point") or (0.0, 0.0)
-    px, py = float(point[0]), float(point[1])
+    mags = [sqrt(float(a.get("fx", 0.0)) ** 2 + float(a.get("fy", 0.0)) ** 2) for a in arrows]
+    scale_ref = max(mags + [1.0])
+    fontsize = 6.5 if compact else 8.4
 
-    ax.plot(px, py, "ko", markersize=7, zorder=5)
+    ax.axhline(0.0, color="#94a3b8", linewidth=0.8, alpha=0.5, zorder=1)
+    ax.axvline(0.0, color="#94a3b8", linewidth=0.8, alpha=0.5, zorder=1)
+    ax.plot(0.0, 0.0, "ko", markersize=6 if compact else 7, zorder=6)
 
-    for arrow in arrows:
-        fx = float(arrow.get("fx", 0.0))
-        fy = float(arrow.get("fy", 0.0))
-        color = _FORCE_COLORS.get(arrow.get("kind", ""), "#555555")
+    prepared = _group_parallel_arrows(arrows, scale_ref)
+    placements = _place_force_labels(prepared, scale_ref, fontsize, compact=compact)
+
+    xs = [0.0]
+    ys = [0.0]
+    for item, (lx, ly, box) in zip(prepared, placements):
+        color = _FORCE_COLORS.get(item["kind"], "#555555")
         ax.annotate(
             "",
-            xy=(px + fx, py + fy),
-            xytext=(px, py),
+            xy=(item["tx"], item["ty"]),
+            xytext=(item["sx"], item["sy"]),
             arrowprops={
                 "arrowstyle": "-|>",
-                "lw": 2.2,
+                "lw": 2.0 if compact else 2.4,
                 "color": color,
-                "mutation_scale": 16,
+                "mutation_scale": 13 if compact else 16,
                 "shrinkA": 0,
                 "shrinkB": 0,
             },
+            zorder=4,
         )
-        magnitude = sqrt(fx ** 2 + fy ** 2)
-        unit = arrow.get("unit", "")
-        ax.text(
-            px + fx * 1.10,
-            py + fy * 1.10,
-            f"{arrow.get('label', '')}\n{magnitude:.3g} {unit}",
+        label_text = f"{item['label']}\n{item['mag']:.3g} {item['unit']}".strip()
+        ax.annotate(
+            label_text,
+            xy=(item["tx"], item["ty"]),
+            xytext=(lx, ly),
             color=color,
-            fontsize=8,
+            fontsize=fontsize,
+            fontweight="bold",
             ha="center",
             va="center",
+            bbox={
+                "boxstyle": "round,pad=0.25",
+                "facecolor": "white",
+                "edgecolor": color,
+                "linewidth": 0.9,
+                "alpha": 0.92,
+            },
+            arrowprops={
+                "arrowstyle": "-",
+                "color": color,
+                "lw": 0.85,
+                "alpha": 0.70,
+                "shrinkA": 2,
+                "shrinkB": 2,
+            },
+            zorder=7,
         )
+        xs.extend([item["sx"], item["tx"], box[0], box[1]])
+        ys.extend([item["sy"], item["ty"], box[2], box[3]])
 
-    xs = [px] + [px + float(a.get("fx", 0.0)) for a in arrows]
-    ys = [py] + [py + float(a.get("fy", 0.0)) for a in arrows]
-    span = max(max(xs) - min(xs), max(ys) - min(ys), 1.0)
-    margin = 0.45 * span
-    ax.set_xlim(min(xs) - margin, max(xs) + margin)
-    ax.set_ylim(min(ys) - margin, max(ys) + margin)
+    x_min, x_max = min(xs), max(xs)
+    y_min, y_max = min(ys), max(ys)
+    span = max(x_max - x_min, y_max - y_min, 1.0)
+    pad = 0.12 * span
+    cx = 0.5 * (x_min + x_max)
+    cy = 0.5 * (y_min + y_max)
+    half = 0.5 * span + pad
+    ax.set_xlim(cx - half, cx + half)
+    ax.set_ylim(cy - half, cy + half)
     ax.set_aspect("equal", adjustable="box")
-    ax.grid(True, linestyle="--", alpha=0.5)
+    ax.grid(True, linestyle="--", alpha=0.45)
     ax.set_xlabel("Fx [fuerza por unidad de masa o N]")
     ax.set_ylabel("Fy [fuerza por unidad de masa o N]")
 
@@ -173,8 +406,8 @@ def plot_force_diagram(
     title: Optional[str] = None,
 ) -> Figure:
     """Genera el diagrama de cuerpo libre en PNG a partir de los vectores."""
-    fig, ax = plt.subplots(figsize=(7, 7))
-    _draw_force_arrows(ax, diagram)
+    fig, ax = plt.subplots(figsize=(7.5, 7.5))
+    _draw_force_arrows(ax, diagram, compact=False)
 
     if title is None:
         motion = diagram.get("motion_type", "movimiento")
@@ -338,12 +571,13 @@ def plot_free_fall_dashboard(
         ax5.set_xlabel("Tiempo t [s]")
         ax5.set_ylabel(f"Fuerza vertical [{unit}]")
         ax5.set_title(FREE_FALL_DASHBOARD_FORCE_PANELS[0], fontweight="bold")
+        ax5.margins(y=0.16)
         ax5.grid(True, linestyle="--", alpha=0.6)
-        ax5.legend(loc="lower right", fontsize=8)
+        ax5.legend(loc="center right", fontsize=8)
 
         ax6 = axes[1, 2]
         if force_diagram:
-            _draw_force_arrows(ax6, force_diagram)
+            _draw_force_arrows(ax6, force_diagram, compact=True)
         ax6.set_title(
             FREE_FALL_DASHBOARD_FORCE_PANELS[1], fontweight="bold"
         )
@@ -659,12 +893,13 @@ def plot_kinematics_dashboard(
             CIRCULAR_DASHBOARD_FORCE_PANELS[0],
             fontweight="bold",
         )
+        ax9.margins(y=0.16)
         ax9.grid(True, linestyle="--", alpha=0.6)
-        ax9.legend(loc="upper right", fontsize=8)
+        ax9.legend(loc="center right", fontsize=8)
 
         ax10 = axes[4, 1]
         if force_diagram:
-            _draw_force_arrows(ax10, force_diagram)
+            _draw_force_arrows(ax10, force_diagram, compact=True)
         ax10.set_title(CIRCULAR_DASHBOARD_FORCE_PANELS[1], fontweight="bold")
         summary = _summary_lines(force_summary)
         if summary:
@@ -794,7 +1029,7 @@ def render_annotated_video(
                 k = scale_px_per_m * (vector_scale_f / 100.0)
 
                 tip_f = (int(round(px + fx * k)), int(round(py - fy * k)))
-                cv2.arrowedLine(frame, (px, py), tip_f, (142, 68, 173), 2, tipLength=0.22)
+                cv2.arrowedLine(frame, (px, py), tip_f, (142, 68, 173), 3, tipLength=0.22)
 
                 rn = float(frow.get(rn_col, 0.0))
                 rt = float(frow.get(rt_col, 0.0))
@@ -804,8 +1039,21 @@ def render_annotated_video(
                 ut_y = float(frow.get("ut_y", 0.0))
                 rx = rn * un_x + rt * ut_x
                 ry = rn * un_y + rt * ut_y
-                tip_r = (int(round(px + rx * k)), int(round(py - ry * k)))
-                cv2.arrowedLine(frame, (px, py), tip_r, (30, 144, 255), 2, tipLength=0.22)
+                # Si la fuerza de restricción coincide con la resultante, desplazarla unos píxeles para que ambas sean visibles.
+                r_tip_x = px + rx * k
+                r_tip_y = py - ry * k
+                start_rx, start_ry = px, py
+                if sqrt((r_tip_x - (px + fx * k)) ** 2 + (r_tip_y - (py - fy * k)) ** 2) < 5.0:
+                    f_norm = sqrt(fx ** 2 + fy ** 2)
+                    if f_norm > 1e-9:
+                        perp_px = int(round((-fy / f_norm) * 5.0))
+                        perp_py = int(round((-fx / f_norm) * 5.0))
+                        start_rx += perp_px
+                        start_ry += perp_py
+                        r_tip_x += perp_px
+                        r_tip_y += perp_py
+                tip_r = (int(round(r_tip_x)), int(round(r_tip_y)))
+                cv2.arrowedLine(frame, (start_rx, start_ry), tip_r, (30, 144, 255), 2, tipLength=0.22)
 
                 if force_weight and force_weight > 0:
                     tip_w = (px, int(round(py + force_weight * k)))
