@@ -11,6 +11,7 @@ Ejecución:
     streamlit run frontend/app.py
 """
 
+import importlib
 import importlib.util
 import os
 import sys
@@ -27,6 +28,42 @@ from streamlit_image_coordinates import streamlit_image_coordinates
 # Asegurar importación de src (raíz del proyecto)
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, ROOT)
+
+_SYNC_MODULE_ORDER = (
+    "src.assistant_knowledge",
+    "src.calibration",
+    "src.dynamics",
+    "src.kinematics",
+    "src.report_contract",
+    "src.tracker_comparison",
+    "src.tracking",
+    "src.visualizer",
+    "src.report_generator",
+    "src.pipeline",
+)
+
+
+def _sync_runtime_modules() -> None:
+    """Recarga los módulos de src en orden topológico si cambiaron en disco."""
+    reloaded_any = False
+    for mod_name in _SYNC_MODULE_ORDER:
+        mod = sys.modules.get(mod_name)
+        if mod is None:
+            continue
+        mod_file = getattr(mod, "__file__", None)
+        if not mod_file or not os.path.exists(mod_file):
+            continue
+        mtime = os.path.getmtime(mod_file)
+        needs_reload = getattr(mod, "_loaded_mtime", None) != mtime or (
+            reloaded_any and mod_name in ("src.visualizer", "src.report_generator", "src.pipeline")
+        )
+        if needs_reload:
+            mod = importlib.reload(mod)
+            setattr(mod, "_loaded_mtime", os.path.getmtime(mod_file))
+            reloaded_any = True
+
+
+_sync_runtime_modules()
 
 from src.calibration import calculate_scale  # noqa: E402
 from src.assistant_knowledge import (  # noqa: E402
@@ -47,6 +84,11 @@ from src.report_generator import (  # noqa: E402
     generate_report,
 )
 from src.tracking import detect_marker_hsv, get_color_mask  # noqa: E402
+for _mod_name in _SYNC_MODULE_ORDER:
+    _mod = sys.modules.get(_mod_name)
+    _mod_file = getattr(_mod, "__file__", None) if _mod is not None else None
+    if _mod is not None and _mod_file and os.path.exists(_mod_file) and getattr(_mod, "_loaded_mtime", None) is None:
+        setattr(_mod, "_loaded_mtime", os.path.getmtime(_mod_file))
 
 UPLOAD_DIR = os.path.join(ROOT, "data", "videos", "uploads")
 OUTPUT_DIR = os.path.join(ROOT, "data", "output")
@@ -173,17 +215,37 @@ st.markdown(
         border-radius: 12px;
         padding: .8rem .95rem;
     }
-    section[data-testid="stMain"] section[data-testid="stFileUploaderDropzone"] {
-        background: rgba(17,24,39,.72);
-        border: 2px dashed rgba(56,189,248,.42);
-        border-radius: 14px;
-        min-height: 125px;
-        padding: 1.5rem;
-        transition: border-color .2s ease, background-color .2s ease;
+    [data-testid="stMain"] [data-testid="stFileUploader"],
+    [data-testid="stMain"] [data-testid="stFileUploaderDropzone"] {
+        width: 100% !important;
     }
-    section[data-testid="stMain"] section[data-testid="stFileUploaderDropzone"]:hover {
-        background: rgba(56,189,248,.08);
-        border-color: #38BDF8;
+    [data-testid="stMain"] [data-testid="stFileUploaderDropzone"] {
+        align-items: center !important;
+        background: rgba(17,24,39,.72) !important;
+        border: 2px dashed rgba(56,189,248,.52) !important;
+        border-radius: 16px !important;
+        box-sizing: border-box !important;
+        display: flex !important;
+        flex-direction: column !important;
+        gap: .9rem !important;
+        justify-content: center !important;
+        min-height: 240px !important;
+        padding: 2.5rem 2rem !important;
+        text-align: center !important;
+        transition: border-color .2s ease, background-color .2s ease !important;
+    }
+    [data-testid="stMain"] [data-testid="stFileUploaderDropzone"] > div {
+        align-items: center !important;
+        display: flex !important;
+        flex-direction: column !important;
+        justify-content: center !important;
+        margin: 0 !important;
+        text-align: center !important;
+    }
+    [data-testid="stMain"] [data-testid="stFileUploaderDropzone"]:hover,
+    [data-testid="stMain"] [data-testid="stFileUploaderDropzone"]:focus-within {
+        background: rgba(56,189,248,.12) !important;
+        border-color: #38BDF8 !important;
     }
     button[data-baseweb="tab"] {
         font-weight: 600;
@@ -834,6 +896,103 @@ def render_force_results(res: Dict[str, Any]) -> None:
             )
 
 
+def _render_dashboard_artifacts(res: Dict[str, Any]) -> None:
+    """Muestra los gráficos cinemáticos y dinámicos por separado o en dashboard."""
+    res_id = _report_state_key(res)
+    panels = [
+        panel
+        for panel in (res.get("dashboard_panels") or [])
+        if isinstance(panel, dict)
+        and panel.get("path")
+        and os.path.exists(str(panel["path"]))
+    ]
+    dash_path = res.get("dashboard_path")
+    has_combined = bool(dash_path and os.path.exists(dash_path))
+
+    if panels:
+        st.markdown("##### 📊 Gráficos del análisis")
+        mode_options = ["separated", "single"] + (["combined"] if has_combined else [])
+        view_mode = st.radio(
+            "Modo de visualización",
+            options=mode_options,
+            format_func=lambda opt: {
+                "separated": "Separados (uno abajo del otro)",
+                "single": "Selector individual",
+                "combined": "Dashboard combinado",
+            }[opt],
+            horizontal=True,
+            key=f"chart_view_{res_id}",
+        )
+
+        if view_mode == "separated":
+            for panel in panels:
+                with st.container(border=True):
+                    st.markdown(f"**{panel['title']}**")
+                    st.image(panel["path"], width="stretch")
+                    with open(panel["path"], "rb") as panel_file:
+                        st.download_button(
+                            "⬇️ Descargar gráfico (.png)",
+                            data=panel_file.read(),
+                            file_name=os.path.basename(panel["path"]),
+                            mime="image/png",
+                            key=f"dl_panel_{res_id}_{panel.get('index', panel['title'])}",
+                        )
+        elif view_mode == "single":
+            titles = [str(panel["title"]) for panel in panels]
+            selected_title = st.selectbox(
+                "Elegí el gráfico a inspeccionar",
+                options=titles,
+                index=0,
+                key=f"chart_select_{res_id}",
+            )
+            selected_panel = next(
+                (panel for panel in panels if str(panel["title"]) == selected_title),
+                panels[0],
+            )
+            with st.container(border=True):
+                st.markdown(f"**{selected_panel['title']}**")
+                st.image(selected_panel["path"], width="stretch")
+                with open(selected_panel["path"], "rb") as panel_file:
+                    st.download_button(
+                        "⬇️ Descargar gráfico (.png)",
+                        data=panel_file.read(),
+                        file_name=os.path.basename(selected_panel["path"]),
+                        mime="image/png",
+                        key=f"dl_single_panel_{res_id}_{selected_panel.get('index', 'sel')}",
+                    )
+        elif has_combined:
+            st.image(dash_path, width="stretch")
+
+        if has_combined:
+            with open(dash_path, "rb") as dashboard_file:
+                st.download_button(
+                    "⬇️ Descargar dashboard completo (.png)",
+                    data=dashboard_file.read(),
+                    file_name=os.path.basename(dash_path),
+                    mime="image/png",
+                    key=f"dl_dash_{res_id}_{os.path.basename(dash_path)}",
+                )
+        return
+
+    if has_combined:
+        st.info(
+            "Esta medición todavía usa solo la imagen combinada previa. "
+            "Volvé a presionar el botón de procesar/ejecutar para ver todos los gráficos separados uno abajo del otro."
+        )
+        st.markdown("##### 📊 Dashboard cinemático")
+        st.image(dash_path, width="stretch")
+        with open(dash_path, "rb") as dashboard_file:
+            st.download_button(
+                "⬇️ Descargar dashboard (.png)",
+                data=dashboard_file.read(),
+                file_name=os.path.basename(dash_path),
+                mime="image/png",
+                key=f"dl_dash_{res_id}_{os.path.basename(dash_path)}",
+            )
+    else:
+        st.warning("El dashboard gráfico no está disponible.")
+
+
 def render_results(res: Dict[str, Any]) -> None:
     """Muestra resultados cinemáticos y físicos en secciones compactas."""
     st.success("✓ Procesamiento completado con éxito.")
@@ -856,43 +1015,184 @@ def render_results(res: Dict[str, Any]) -> None:
     metrics_tab, artifacts_tab, tracker_tab, forces_tab, report_tab = st.tabs(
         ["📊 Métricas", "🎬 Artefactos", "📋 Tracker", "⚖️ Fuerzas", "📝 Informe"],
         on_change="rerun",
+        key=f"results_tabs_{_report_state_key(res)}",
     )
 
     if metrics_tab.open:
         st.subheader("Resultados cinemáticos principales")
         if res.get("motion_type") == "caida_libre":
-            c1, c2, c3, c4 = st.columns(4)
-            c1.metric("g experimental", f"{res['g']:.4f} m/s²", f"± {res['sigma_g']:.4f} m/s²")
-            c2.metric("R² de y(t)", f"{res['r_squared']:.6f}")
-            c3.metric("y₀ ajustado", f"{res['y_0']:.4f} m", f"± {res['sigma_y_0']:.4f} m")
-            c4.metric("v₀ ajustado", f"{res['v_0']:.4f} m/s", f"± {res['sigma_v_0']:.4f} m/s")
+            with st.container(border=True):
+                st.markdown("##### 📐 Coordenadas Cartesianas `(x, y)` · MRUV vertical")
+                st.caption("Ejes fijos de laboratorio: y(t) = y₀ + v₀·t − ½·g·t².")
+                c1, c2, c3, c4 = st.columns(4)
+                c1.metric("g experimental", f"{res['g']:.4f} m/s²", f"± {res['sigma_g']:.4f} m/s²")
+                c2.metric("Aceleración vertical aᵧ", f"{-res['g']:.4f} m/s²", f"± {res['sigma_g']:.4f} m/s²")
+                c3.metric("R² de y(t)", f"{res['r_squared']:.6f}")
+                c4.metric("y₀ ajustado", f"{res['y_0']:.4f} m", f"± {res['sigma_y_0']:.4f} m")
 
-            c5, c6, c7, c8 = st.columns(4)
-            c5.metric("Δg vs. referencia", f"{res['discrepancy_g']:.4f} m/s²")
-            c6.metric("z-score vs. g ref.", f"{res['z_score_g']:.2f}")
-            c7.metric("RMSE de residuos", f"{res['rmse_residuals']:.4f} m")
-            c8.metric("Puntos detectados", f"{res['n_detected']}/{res['n_frames']}")
-            st.caption(
-                f"Escala: {res['scale']:.2f} ± {res['sigma_scale']:.2f} px/m · "
-                f"altura mínima: {res['min_height_m']:.2f} m · "
-                f"g de referencia: {res['g_ref_m_s2']:.5f} m/s²"
-            )
+                c5, c6, c7, c8 = st.columns(4)
+                c5.metric("v₀ ajustado", f"{res['v_0']:.4f} m/s", f"± {res['sigma_v_0']:.4f} m/s")
+                c6.metric("Δg vs. referencia", f"{res['discrepancy_g']:.4f} m/s²")
+                c7.metric("z-score vs. g ref.", f"{res['z_score_g']:.2f}")
+                c8.metric("Puntos detectados", f"{res['n_detected']}/{res['n_frames']}")
+                st.caption(
+                    f"RMSE de residuos: {res['rmse_residuals']:.4f} m · "
+                    f"escala: {res['scale']:.2f} ± {res['sigma_scale']:.2f} px/m · "
+                    f"altura mínima: {res['min_height_m']:.2f} m · "
+                    f"g ref.: {res['g_ref_m_s2']:.5f} m/s²"
+                )
+                if float(res["r_squared"]) >= 0.99:
+                    st.success(
+                        f"Constancia: aceleración constante aᵧ ≈ {-float(res['g']):.3f} m/s² "
+                        f"(MRUV vertical, R² = {float(res['r_squared']):.5f})."
+                    )
+                else:
+                    st.info(
+                        f"Constancia: revisar constancia de aᵧ "
+                        f"(R² = {float(res['r_squared']):.4f} < 0.99; posible arrastre o ruido)."
+                    )
             if abs(float(res["z_score_g"])) <= 2.0:
                 st.info("|z| ≤ 2: g experimental compatible con la referencia dentro de 2σ.")
             else:
                 st.warning("|z| > 2: revisar calibración y seguimiento; la diferencia supera 2σ.")
         else:
-            c1, c2, c3, c4 = st.columns(4)
-            c1.metric("Velocidad angular ω", f"{res['omega']:.4f} rad/s", f"± {res['sigma_omega']:.4f} rad/s")
-            c2.metric("R² de θ(t)", f"{res['r_squared']:.6f}")
-            c3.metric("Radio medio R", f"{res['r_mean']:.4f} m", f"± {res['sigma_r']:.4f} m")
-            c4.metric("Discrepancia Δaₙ", f"{res['disc_an_pct']:.2f} %", f"{res['disc_an']:.3f} m/s²")
+            kin_vec = res.get("kinematic_vectors") if isinstance(res.get("kinematic_vectors"), dict) else {}
+            intrinsic = kin_vec.get("intrinsic") if isinstance(kin_vec.get("intrinsic"), dict) else {}
+            basis = kin_vec.get("basis") if isinstance(kin_vec.get("basis"), dict) else {}
+            acc_summary = (
+                res.get("acceleration_summary")
+                if isinstance(res.get("acceleration_summary"), dict)
+                else {}
+            )
+            rep_frame = kin_vec.get("frame", kin_vec.get("frame_index"))
 
-            c5, c6, c7, c8 = st.columns(4)
-            c5.metric("aₙ (derivada)", f"{res['a_n_derivada']:.3f} m/s²")
-            c6.metric("aₙ (ω²·R)", f"{res['a_n_cinematica']:.3f} m/s²")
-            c7.metric("Cuadros detectados", f"{res['n_detected']}/{res['n_frames']}")
-            c8.metric("Escala calibrada", f"{res['scale']:.2f} px/m", f"± {res['sigma_scale']:.2f} px/m")
+            alpha_val = res.get("alpha", acc_summary.get("alpha_fit", kin_vec.get("alpha")))
+            sigma_alpha_val = res.get("sigma_alpha", acc_summary.get("sigma_alpha_fit"))
+            polar_constancy = acc_summary.get("polar_constancy")
+            intrinsic_constancy = acc_summary.get("intrinsic_constancy")
+
+            with st.container(border=True):
+                st.markdown("##### 🧭 Coordenadas Polares `(r, θ)`")
+                st.caption(
+                    "Referidas al centro de giro `(x_c, y_c)`: describen el radio medio `R`, "
+                    "la velocidad angular `ω = dθ/dt` y las aceleraciones polar radial `aᵣ` y angular `α = dω/dt`."
+                )
+                p1, p2, p3 = st.columns(3)
+                p1.metric("Velocidad angular ω", f"{res['omega']:.4f} rad/s", f"± {res['sigma_omega']:.4f} rad/s")
+                if alpha_val is not None:
+                    alpha_delta = (
+                        f"± {float(sigma_alpha_val):.4f} rad/s²"
+                        if sigma_alpha_val is not None
+                        else None
+                    )
+                    p2.metric("Aceleración angular α", f"{float(alpha_val):.4f} rad/s²", alpha_delta)
+                else:
+                    p2.metric("Aceleración angular α", "—")
+                p3.metric("Radio medio R", f"{res['r_mean']:.4f} m", f"± {res['sigma_r']:.4f} m")
+
+                p4, p5 = st.columns(2)
+                p4.metric("Aceleración radial aᵣ (−ω²·R)", f"{-float(res['a_n_cinematica']):.3f} m/s²")
+                p5.metric("Ajuste polar θ(t) · R²", f"{res['r_squared']:.6f}")
+
+                polar_parts = [f"Centro polar: `(x_c, y_c) = ({res['xc']:.3f}, {res['yc']:.3f}) m`"]
+                if "theta" in kin_vec:
+                    polar_parts.append(f"`θ = {float(kin_vec['theta']):.3f} rad`")
+                if rep_frame is not None and "theta" in kin_vec:
+                    polar_parts.append(f"(cuadro rep. #{rep_frame})")
+                st.caption(" · ".join(polar_parts))
+
+                if polar_constancy == "mcu":
+                    st.success(
+                        "Constancia (polares): α ≈ 0 rad/s² (constante) → velocidad angular ω constante (MCU)."
+                    )
+                elif polar_constancy == "mcuv" and alpha_val is not None:
+                    r2_mcuv = acc_summary.get("r_squared_mcuv", res.get("r_squared_mcuv"))
+                    r2_txt = f" · R² = {float(r2_mcuv):.4f}" if r2_mcuv is not None else ""
+                    st.success(
+                        f"Constancia (polares): aceleración angular α ≈ {float(alpha_val):.3f} rad/s² constante "
+                        f"(MCUV{r2_txt})."
+                    )
+                elif polar_constancy == "variable":
+                    st.info(
+                        "Constancia (polares): aceleración angular α variable (ni ω ni α son constantes en este tramo)."
+                    )
+
+            with st.container(border=True):
+                st.markdown("##### 📐 Coordenadas Intrínsecas `(t̂, n̂)`")
+                st.caption(
+                    "Base móvil local sobre la trayectoria: `t̂` es tangente al desplazamiento y "
+                    "`n̂` apunta en dirección normal centrípeta hacia el centro (`a = aₜ·t̂ + aₙ·n̂`)."
+                )
+                a_t_val = res.get("a_tangencial_medio")
+                sigma_at_val = res.get("sigma_a_tangencial")
+                a_total_val = res.get("a_total_medio")
+                sigma_a_total_val = res.get("sigma_a_total")
+                if a_total_val is None:
+                    a_total_val = float(np.hypot(float(res["a_n_derivada"]), float(a_t_val or 0.0)))
+
+                i1, i2, i3 = st.columns(3)
+                i1.metric("aₙ normal (en n̂)", f"{res['a_n_derivada']:.3f} m/s²")
+                if a_t_val is not None:
+                    i2.metric(
+                        "aₜ tangencial (en t̂)",
+                        f"{float(a_t_val):.3f} m/s²",
+                        f"± {float(sigma_at_val):.3f} m/s²" if sigma_at_val is not None else None,
+                    )
+                else:
+                    i2.metric("aₜ tangencial (en t̂)", "—")
+                i3.metric(
+                    "Aceleración total |a|",
+                    f"{float(a_total_val):.3f} m/s²",
+                    f"± {float(sigma_a_total_val):.3f} m/s²" if sigma_a_total_val is not None else None,
+                )
+
+                i4, i5, i6 = st.columns(3)
+                i4.metric("aₙ cinemática (ω²·R)", f"{res['a_n_cinematica']:.3f} m/s²")
+                i5.metric("Discrepancia Δaₙ", f"{res['disc_an_pct']:.2f} %", f"{res['disc_an']:.3f} m/s²")
+                if "v_tangencial" in intrinsic:
+                    i6.metric("vₜ en t̂ (cuadro rep.)", f"{float(intrinsic['v_tangencial']):.3f} m/s")
+                else:
+                    i6.metric("Relación r_min / r_max", f"{res['ellipticity_ratio']:.3f}")
+
+                t_vec = basis.get("tangent") if isinstance(basis.get("tangent"), dict) else None
+                n_vec = basis.get("normal") if isinstance(basis.get("normal"), dict) else None
+                basis_parts = []
+                if "v_normal_residuo" in intrinsic:
+                    basis_parts.append(f"`vₙ residual = {float(intrinsic['v_normal_residuo']):.4f} m/s`")
+                if t_vec and n_vec:
+                    t_label = f"t = {float(kin_vec['t']):.2f} s" if "t" in kin_vec else ""
+                    hdr = (
+                        f"Versores cuadro rep. #{rep_frame} ({t_label}): "
+                        if rep_frame is not None
+                        else "Versores intrínsecos: "
+                    )
+                    basis_parts.append(
+                        f"{hdr}`t̂ = ({float(t_vec['x']):.3f}, {float(t_vec['y']):.3f})` · "
+                        f"`n̂ = ({float(n_vec['x']):.3f}, {float(n_vec['y']):.3f})`"
+                    )
+                if basis_parts:
+                    st.caption(" · ".join(basis_parts))
+
+                if intrinsic_constancy == "mcu_const_mag":
+                    st.success(
+                        "Constancia (intrínsecas): módulo |a| y aₙ constantes (aₜ ≈ 0 m/s² · MCU; la dirección n̂ gira con la trayectoria)."
+                    )
+                elif intrinsic_constancy == "mcuv_const_at":
+                    st.success(
+                        "Constancia (intrínsecas): aceleración tangencial aₜ constante (MCUV); aₙ(t) varía con ω(t)²·R."
+                    )
+                elif intrinsic_constancy == "variable":
+                    st.info(
+                        "Constancia (intrínsecas): aceleración variable en el tiempo (|a| y sus componentes cambian)."
+                    )
+
+            with st.container(border=True):
+                st.markdown("##### 🎯 Calibración y detección")
+                c1, c2, c3 = st.columns(3)
+                c1.metric("Escala calibrada", f"{res['scale']:.2f} px/m", f"± {res['sigma_scale']:.2f} px/m")
+                c2.metric("Cuadros detectados", f"{res['n_detected']}/{res['n_frames']}")
+                c3.metric("Relación r_min / r_max", f"{res['ellipticity_ratio']:.3f}")
+
             if res["perspective_valid"]:
                 st.success(f"Perspectiva válida · r_min/r_max = {res['ellipticity_ratio']:.3f}.")
             else:
@@ -903,20 +1203,7 @@ def render_results(res: Dict[str, Any]) -> None:
 
     if artifacts_tab.open:
         st.subheader("Artefactos generados")
-        dash_path = res.get("dashboard_path")
-        if dash_path and os.path.exists(dash_path):
-            st.markdown("##### 📊 Dashboard cinemático")
-            st.image(dash_path, width="stretch")
-            with open(dash_path, "rb") as dashboard_file:
-                st.download_button(
-                    "⬇️ Descargar dashboard (.png)",
-                    data=dashboard_file.read(),
-                    file_name=os.path.basename(dash_path),
-                    mime="image/png",
-                    key=f"dl_dash_{os.path.basename(dash_path)}",
-                )
-        else:
-            st.warning("El dashboard gráfico no está disponible.")
+        _render_dashboard_artifacts(res)
 
         vid_path = res.get("annotated_video_path")
         if vid_path and os.path.exists(vid_path) and os.path.getsize(vid_path) > 0:
@@ -1307,21 +1594,18 @@ with analysis_col:
         if os.path.exists(UPLOAD_DIR):
             existing_uploads = [f for f in os.listdir(UPLOAD_DIR) if f.lower().endswith((".mp4", ".avi", ".mov"))]
 
-        c_up, c_exist = st.columns([2, 1])
-        with c_up:
-            uploaded = st.file_uploader(
-                "📂 Arrastrá y soltá el video o seleccionalo (.mp4, .avi, .mov)",
-                type=["mp4", "avi", "mov"],
-                help="Subí el video filmado donde aparezca el objeto rotando (punto rojo) y la referencia conocida (ej. papel de 10 cm).",
+        uploaded = st.file_uploader(
+            "📂 Arrastrá y soltá el video aquí o seleccionalo (.mp4, .avi, .mov)",
+            type=["mp4", "avi", "mov"],
+            help="Subí el video filmado donde aparezca el objeto rotando (punto rojo) y la referencia conocida (ej. papel de 10 cm).",
+        )
+        selected_existing = None
+        if existing_uploads:
+            selected_existing = st.selectbox(
+                "O elegí un video ya subido:",
+                options=["(Ninguno)"] + existing_uploads,
+                index=0,
             )
-        with c_exist:
-            selected_existing = None
-            if existing_uploads:
-                selected_existing = st.selectbox(
-                    "O elegí un video ya subido:",
-                    options=["(Ninguno)"] + existing_uploads,
-                    index=0,
-                )
 
         active_video_path = None
         if uploaded is not None:

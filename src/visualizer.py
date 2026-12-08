@@ -3,7 +3,7 @@ Módulo de Visualización Gráfica y Renderizado de Video con Overlay Cinemátic
 Soporta tanto movimientos 1D/2D simples (pelota cayendo / caída libre) como movimiento circular.
 """
 
-from typing import Optional, Dict, Any, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from math import sqrt
 import os
 import cv2
@@ -432,6 +432,212 @@ def plot_force_diagram(
     return fig
 
 
+def _save_individual_panels(
+    panel_specs: List[Tuple[int, str, str, Tuple[float, float], Callable[[Axes], None]]],
+    output_dir: str,
+) -> List[Dict[str, Any]]:
+    """Renderiza cada panel en una figura independiente y devuelve sus rutas."""
+    os.makedirs(output_dir, exist_ok=True)
+    saved: List[Dict[str, Any]] = []
+    for idx, slug, title, figsize, draw_fn in panel_specs:
+        fig, ax = plt.subplots(figsize=figsize)
+        draw_fn(ax)
+        fig.tight_layout(pad=1.2)
+        out_path = os.path.join(output_dir, f"{idx:02d}_{slug}.png")
+        fig.savefig(out_path, dpi=220, bbox_inches="tight", pad_inches=0.18)
+        plt.close(fig)
+        saved.append(
+            {
+                "index": idx,
+                "key": slug,
+                "title": title,
+                "path": out_path,
+            }
+        )
+    return saved
+
+
+def _draw_fbd_panel(
+    ax: Axes,
+    title: str,
+    force_diagram: Optional[Dict[str, Any]],
+    force_summary: Optional[Dict[str, Dict[str, Any]]],
+    *,
+    compact: bool,
+) -> None:
+    """Dibuja el panel de diagrama de cuerpo libre junto con el resumen numérico."""
+    if force_diagram:
+        _draw_force_arrows(ax, force_diagram, compact=compact)
+    ax.set_title(title, fontweight="bold")
+    summary = _summary_lines(force_summary)
+    if summary:
+        ax.text(
+            0.5,
+            -0.22 if compact else -0.16,
+            summary,
+            transform=ax.transAxes,
+            ha="center",
+            va="top",
+            fontsize=7.5 if compact else 8.5,
+            bbox={
+                "boxstyle": "round",
+                "facecolor": "white",
+                "edgecolor": "#888888",
+                "alpha": 0.9,
+            },
+        )
+
+
+def _free_fall_panel_specs(
+    df: pd.DataFrame,
+    fit_result: Optional[Dict[str, Any]],
+    df_forces: Optional[pd.DataFrame],
+    force_summary: Optional[Dict[str, Dict[str, Any]]],
+    force_diagram: Optional[Dict[str, Any]],
+    *,
+    compact_fbd: bool,
+) -> Tuple[bool, List[Tuple[int, str, str, Tuple[float, float], Callable[[Axes], None]]]]:
+    """Construye la lista ordenada de paneles de caída libre reutilizada por dashboard y vista separada."""
+    t = df["t"].values
+    y = df["y"].values
+    y_filt = df["y_filt"].values
+    has_forces = df_forces is not None and any(
+        col in df_forces.columns
+        for col in ("f_neta_y_N", "f_neta_y_N_por_kg")
+    )
+
+    def _draw_height(ax: Axes) -> None:
+        ax.plot(t, y, "b.", markersize=4, alpha=0.6, label="y medido (crudo)")
+        ax.plot(t, y_filt, "b-", linewidth=2, label="y filtrado (Savitzky-Golay)")
+        if fit_result:
+            y0 = fit_result["y_0"]
+            v0 = fit_result["v_0"]
+            g = fit_result["g"]
+            sig_g = fit_result["sigma_g"]
+            y_fit_vals = y0 + v0 * t - 0.5 * g * (t**2)
+            ax.plot(
+                t,
+                y_fit_vals,
+                "r--",
+                linewidth=2,
+                label=f"Ajuste MRUV: g = ({g:.2f} +- {sig_g:.2f}) m/s² (R²={fit_result['r_squared']:.4f})",
+            )
+        ax.set_xlabel("Tiempo t [s]")
+        ax.set_ylabel("Posición vertical y [m]")
+        ax.set_title(FREE_FALL_DASHBOARD_BASE_PANELS[0], fontweight="bold")
+        ax.grid(True, linestyle="--", alpha=0.6)
+        ax.legend(loc="upper right", fontsize=9)
+
+    def _draw_velocity(ax: Axes) -> None:
+        ax.plot(t, df["vy_raw"], "gray", alpha=0.45, linewidth=1, label="vy cruda (diferencias finitas)")
+        ax.plot(t, df["vy_filt"], "g-", linewidth=2, label="vy filtrada")
+        if fit_result:
+            v0 = fit_result["v_0"]
+            g = fit_result["g"]
+            ax.plot(t, v0 - g * t, "r--", linewidth=1.8, label="Recta v(t) = v₀ - g·t")
+        ax.set_xlabel("Tiempo t [s]")
+        ax.set_ylabel("Velocidad vertical vy [m/s]")
+        ax.set_title(FREE_FALL_DASHBOARD_BASE_PANELS[1], fontweight="bold")
+        ax.grid(True, linestyle="--", alpha=0.6)
+        ax.legend(loc="lower left", fontsize=9)
+
+    def _draw_acceleration(ax: Axes) -> None:
+        ax.plot(t, df["ay_raw"], "gray", alpha=0.35, linewidth=1, label="ay cruda (ruido de cuantización)")
+        ax.plot(t, df["ay_filt"], "m-", linewidth=2, label="ay filtrada")
+        ax.axhline(-9.80665, color="k", linestyle=":", linewidth=2, label="g estándar (-9.81 m/s²)")
+        if fit_result:
+            g = fit_result["g"]
+            ax.axhline(-g, color="r", linestyle="--", linewidth=1.5, label=f"-g ajustado ({-g:.2f} m/s²)")
+        ax.set_xlabel("Tiempo t [s]")
+        ax.set_ylabel("Aceleración vertical ay [m/s²]")
+        ax.set_title(FREE_FALL_DASHBOARD_BASE_PANELS[2], fontweight="bold")
+        ax.grid(True, linestyle="--", alpha=0.6)
+        ax.legend(loc="lower right", fontsize=9)
+
+    def _draw_trajectory(ax: Axes) -> None:
+        ax.plot(df["x"], df["y"], "bo", markersize=3, alpha=0.5, label="Posiciones medidas")
+        ax.plot(df["x_filt"], df["y_filt"], "b-", linewidth=1.8, label="Trayectoria filtrada")
+        x_mean = float(np.mean(df["x"]))
+        ax.axvline(x_mean, color="gray", linestyle=":", label=f"x medio = {x_mean:.3f} m")
+        ax.set_xlabel("Posición horizontal x [m]")
+        ax.set_ylabel("Posición vertical y [m]")
+        ax.set_title(FREE_FALL_DASHBOARD_BASE_PANELS[3], fontweight="bold")
+        ax.grid(True, linestyle="--", alpha=0.6)
+        ax.legend(loc="upper right", fontsize=9)
+
+    specs: List[Tuple[int, str, str, Tuple[float, float], Callable[[Axes], None]]] = [
+        (1, "altura_y_tiempo", FREE_FALL_DASHBOARD_BASE_PANELS[0], (9.5, 4.8), _draw_height),
+        (2, "velocidad_vertical", FREE_FALL_DASHBOARD_BASE_PANELS[1], (9.5, 4.8), _draw_velocity),
+        (3, "aceleracion_vertical", FREE_FALL_DASHBOARD_BASE_PANELS[2], (9.5, 4.8), _draw_acceleration),
+        (4, "trayectoria_xy", FREE_FALL_DASHBOARD_BASE_PANELS[3], (9.5, 4.8), _draw_trajectory),
+    ]
+
+    if has_forces and df_forces is not None:
+        t_f = df_forces["t"].values if "t" in df_forces.columns else t[: len(df_forces)]
+        unit = "N" if "f_neta_y_N" in df_forces.columns else "N/kg"
+        neta_col = "f_neta_y_N" if unit == "N" else "f_neta_y_N_por_kg"
+        peso_col = "f_peso_y_N" if unit == "N" else "f_peso_y_N_por_kg"
+        arrastre_col = "f_arrastre_y_N" if unit == "N" else "f_arrastre_y_N_por_kg"
+
+        def _draw_vertical_forces(ax: Axes) -> None:
+            ax.plot(t_f, df_forces[neta_col], "m-", linewidth=1.8, label="Resultante medida")
+            ax.axhline(
+                float(df_forces[peso_col].iloc[0]),
+                color="k",
+                linestyle="--",
+                linewidth=1.5,
+                label="Peso (g de referencia)",
+            )
+            if arrastre_col in df_forces.columns:
+                ax.plot(t_f, df_forces[arrastre_col], "c--", linewidth=1.5, label="Arrastre inferido")
+            ax.axhline(0, color="gray", linestyle=":", alpha=0.7)
+            ax.set_xlabel("Tiempo t [s]")
+            ax.set_ylabel(f"Fuerza vertical [{unit}]")
+            ax.set_title(FREE_FALL_DASHBOARD_FORCE_PANELS[0], fontweight="bold")
+            ax.margins(y=0.16)
+            ax.grid(True, linestyle="--", alpha=0.6)
+            ax.legend(loc="center right", fontsize=8.5 if not compact_fbd else 8)
+
+        specs.extend([
+            (5, "fuerza_vertical", FREE_FALL_DASHBOARD_FORCE_PANELS[0], (9.5, 4.8), _draw_vertical_forces),
+            (
+                6,
+                "diagrama_cuerpo_libre",
+                FREE_FALL_DASHBOARD_FORCE_PANELS[1],
+                (7.5, 7.5),
+                lambda ax: _draw_fbd_panel(
+                    ax,
+                    FREE_FALL_DASHBOARD_FORCE_PANELS[1],
+                    force_diagram,
+                    force_summary,
+                    compact=compact_fbd,
+                ),
+            ),
+        ])
+
+    return has_forces, specs
+
+
+def plot_free_fall_panels(
+    df: pd.DataFrame,
+    output_dir: str,
+    fit_result: Optional[Dict[str, Any]] = None,
+    df_forces: Optional[pd.DataFrame] = None,
+    force_summary: Optional[Dict[str, Dict[str, Any]]] = None,
+    force_diagram: Optional[Dict[str, Any]] = None,
+) -> List[Dict[str, Any]]:
+    """Genera un PNG independiente y legible por cada gráfico de caída libre."""
+    _, specs = _free_fall_panel_specs(
+        df,
+        fit_result,
+        df_forces,
+        force_summary,
+        force_diagram,
+        compact_fbd=False,
+    )
+    return _save_individual_panels(specs, output_dir)
+
+
 def plot_free_fall_dashboard(
     df: pd.DataFrame,
     fit_result: Optional[Dict[str, Any]] = None,
@@ -449,155 +655,21 @@ def plot_free_fall_dashboard(
     Si se pasan datos de fuerzas se agregan dos paneles: fuerza vertical y
     diagrama de cuerpo libre con el resumen de fuerzas.
     """
-    has_forces = df_forces is not None and any(
-        col in df_forces.columns
-        for col in ("f_neta_y_N", "f_neta_y_N_por_kg")
+    has_forces, specs = _free_fall_panel_specs(
+        df,
+        fit_result,
+        df_forces,
+        force_summary,
+        force_diagram,
+        compact_fbd=True,
     )
     n_cols = 3 if has_forces else 2
     fig, axes = plt.subplots(2, n_cols, figsize=(18 if has_forces else 14, 11))
     plt.subplots_adjust(hspace=0.3, wspace=0.25)
 
-    t = df["t"].values
-    y = df["y"].values
-    y_filt = df["y_filt"].values
-
-    # 1. Posición y(t) vs t
-    ax1 = axes[0, 0]
-    ax1.plot(t, y, "b.", markersize=4, alpha=0.6, label="y medido (crudo)")
-    ax1.plot(t, y_filt, "b-", linewidth=2, label="y filtrado (Savitzky-Golay)")
-
-    if fit_result:
-        y0 = fit_result["y_0"]
-        v0 = fit_result["v_0"]
-        g = fit_result["g"]
-        sig_g = fit_result["sigma_g"]
-        y_fit_vals = y0 + v0 * t - 0.5 * g * (t**2)
-        ax1.plot(
-            t,
-            y_fit_vals,
-            "r--",
-            linewidth=2,
-            label=f"Ajuste MRUV: g = ({g:.2f} +- {sig_g:.2f}) m/s² (R²={fit_result['r_squared']:.4f})",
-        )
-
-    ax1.set_xlabel("Tiempo t [s]")
-    ax1.set_ylabel("Posición vertical y [m]")
-    ax1.set_title(FREE_FALL_DASHBOARD_BASE_PANELS[0], fontweight="bold")
-    ax1.grid(True, linestyle="--", alpha=0.6)
-    ax1.legend(loc="upper right", fontsize=9)
-
-    # 2. Velocidad vy(t) vs t
-    ax2 = axes[0, 1]
-    ax2.plot(t, df["vy_raw"], "gray", alpha=0.45, linewidth=1, label="vy cruda (diferencias finitas)")
-    ax2.plot(t, df["vy_filt"], "g-", linewidth=2, label="vy filtrada")
-
-    if fit_result:
-        v0 = fit_result["v_0"]
-        g = fit_result["g"]
-        ax2.plot(t, v0 - g * t, "r--", linewidth=1.8, label=f"Recta v(t) = v₀ - g·t")
-
-    ax2.set_xlabel("Tiempo t [s]")
-    ax2.set_ylabel("Velocidad vertical vy [m/s]")
-    ax2.set_title(FREE_FALL_DASHBOARD_BASE_PANELS[1], fontweight="bold")
-    ax2.grid(True, linestyle="--", alpha=0.6)
-    ax2.legend(loc="lower left", fontsize=9)
-
-    # 3. Aceleración ay(t) vs t (Efecto del ruido de derivación)
-    ax3 = axes[1, 0]
-    ax3.plot(t, df["ay_raw"], "gray", alpha=0.35, linewidth=1, label="ay cruda (ruido de cuantización)")
-    ax3.plot(t, df["ay_filt"], "m-", linewidth=2, label="ay filtrada")
-    ax3.axhline(-9.80665, color="k", linestyle=":", linewidth=2, label="g estándar (-9.81 m/s²)")
-
-    if fit_result:
-        g = fit_result["g"]
-        ax3.axhline(-g, color="r", linestyle="--", linewidth=1.5, label=f"-g ajustado ({-g:.2f} m/s²)")
-
-    ax3.set_xlabel("Tiempo t [s]")
-    ax3.set_ylabel("Aceleración vertical ay [m/s²]")
-    ax3.set_title(FREE_FALL_DASHBOARD_BASE_PANELS[2], fontweight="bold")
-    ax3.grid(True, linestyle="--", alpha=0.6)
-    ax3.legend(loc="lower right", fontsize=9)
-
-    # 4. Trayectoria espacial (x, y)
-    ax4 = axes[1, 1]
-    ax4.plot(df["x"], df["y"], "bo", markersize=3, alpha=0.5, label="Posiciones medidas")
-    ax4.plot(df["x_filt"], df["y_filt"], "b-", linewidth=1.8, label="Trayectoria filtrada")
-    x_mean = float(np.mean(df["x"]))
-    ax4.axvline(x_mean, color="gray", linestyle=":", label=f"x medio = {x_mean:.3f} m")
-
-    ax4.set_xlabel("Posición horizontal x [m]")
-    ax4.set_ylabel("Posición vertical y [m]")
-    ax4.set_title(FREE_FALL_DASHBOARD_BASE_PANELS[3], fontweight="bold")
-    ax4.grid(True, linestyle="--", alpha=0.6)
-    ax4.legend(loc="upper right", fontsize=9)
-
-    if has_forces:
-        t_f = (
-            df_forces["t"].values
-            if "t" in df_forces.columns
-            else t[: len(df_forces)]
-        )
-        unit = "N" if "f_neta_y_N" in df_forces.columns else "N/kg"
-        neta_col = "f_neta_y_N" if unit == "N" else "f_neta_y_N_por_kg"
-        peso_col = "f_peso_y_N" if unit == "N" else "f_peso_y_N_por_kg"
-        arrastre_col = (
-            "f_arrastre_y_N" if unit == "N" else "f_arrastre_y_N_por_kg"
-        )
-
-        ax5 = axes[0, 2]
-        ax5.plot(
-            t_f,
-            df_forces[neta_col],
-            "m-",
-            linewidth=1.8,
-            label="Resultante medida",
-        )
-        ax5.axhline(
-            float(df_forces[peso_col].iloc[0]),
-            color="k",
-            linestyle="--",
-            linewidth=1.5,
-            label="Peso (g de referencia)",
-        )
-        if arrastre_col in df_forces.columns:
-            ax5.plot(
-                t_f,
-                df_forces[arrastre_col],
-                "c--",
-                linewidth=1.5,
-                label="Arrastre inferido",
-            )
-        ax5.axhline(0, color="gray", linestyle=":", alpha=0.7)
-        ax5.set_xlabel("Tiempo t [s]")
-        ax5.set_ylabel(f"Fuerza vertical [{unit}]")
-        ax5.set_title(FREE_FALL_DASHBOARD_FORCE_PANELS[0], fontweight="bold")
-        ax5.margins(y=0.16)
-        ax5.grid(True, linestyle="--", alpha=0.6)
-        ax5.legend(loc="center right", fontsize=8)
-
-        ax6 = axes[1, 2]
-        if force_diagram:
-            _draw_force_arrows(ax6, force_diagram, compact=True)
-        ax6.set_title(
-            FREE_FALL_DASHBOARD_FORCE_PANELS[1], fontweight="bold"
-        )
-        summary = _summary_lines(force_summary)
-        if summary:
-            ax6.text(
-                0.5,
-                -0.22,
-                summary,
-                transform=ax6.transAxes,
-                ha="center",
-                va="top",
-                fontsize=8,
-                bbox={
-                    "boxstyle": "round",
-                    "facecolor": "white",
-                    "edgecolor": "#888888",
-                    "alpha": 0.9,
-                },
-            )
+    positions = [(0, 0), (0, 1), (1, 0), (1, 1), (0, 2), (1, 2)]
+    for (_, _, _, _, draw_fn), (row, col) in zip(specs, positions):
+        draw_fn(axes[row, col])
 
     plt.suptitle("Familiarización de Cinemática: Análisis de Caída Libre (1D/2D)", fontsize=16, fontweight="bold")
 
@@ -724,6 +796,204 @@ def render_annotated_video_cartesian(
     return ensure_h264_web_video(video_output_path)
 
 
+def _circular_panel_specs(
+    df: pd.DataFrame,
+    xc: float,
+    yc: float,
+    fit_result: Optional[Dict[str, Any]],
+    df_forces: Optional[pd.DataFrame],
+    force_summary: Optional[Dict[str, Dict[str, Any]]],
+    force_diagram: Optional[Dict[str, Any]],
+    *,
+    compact_fbd: bool,
+) -> Tuple[bool, List[Tuple[int, str, str, Tuple[float, float], Callable[[Axes], None]]]]:
+    """Construye la lista ordenada de paneles circulares reutilizada por dashboard y vista separada."""
+    has_forces = df_forces is not None and "f_especifica_n_N_por_kg" in df_forces.columns
+    t = df["t"].values
+    r_mean = float(np.mean(df["r"]))
+
+    def _draw_trajectory(ax: Axes) -> None:
+        ax.plot(df["x"], df["y"], "b.", markersize=3, alpha=0.5, label="Posición medida")
+        ax.plot(df["x_filt"], df["y_filt"], "b-", linewidth=2, label="Trayectoria filtrada")
+        ax.plot(xc, yc, "ro", markersize=8, label=f"Centro ({xc:.3f}, {yc:.3f}) m")
+        angles = np.linspace(0, 2 * np.pi, 200)
+        ax.plot(
+            xc + r_mean * np.cos(angles),
+            yc + r_mean * np.sin(angles),
+            "r--",
+            linewidth=1.5,
+            label=f"Círculo ajustado (R={r_mean:.3f} m)",
+        )
+        ax.set_xlabel("x [m]")
+        ax.set_ylabel("y [m]")
+        ax.set_title(CIRCULAR_DASHBOARD_BASE_PANELS[0], fontweight="bold")
+        ax.set_aspect("equal", adjustable="box")
+        ax.grid(True, linestyle="--", alpha=0.6)
+        ax.legend(loc="upper right", fontsize=9)
+
+    def _draw_radius(ax: Axes) -> None:
+        ax.plot(t, df["r"], "b-", linewidth=1.5, label="R(t) medido")
+        ax.axhline(r_mean, color="r", linestyle="--", label=f"R medio = {r_mean:.4f} m")
+        ax.fill_between(
+            t,
+            r_mean - np.std(df["r"]),
+            r_mean + np.std(df["r"]),
+            color="red",
+            alpha=0.15,
+            label=f"+-1 sigma ({np.std(df['r']):.4f} m)",
+        )
+        ax.set_xlabel("Tiempo t [s]")
+        ax.set_ylabel("Radio R [m]")
+        ax.set_title(CIRCULAR_DASHBOARD_BASE_PANELS[1], fontweight="bold")
+        ax.grid(True, linestyle="--", alpha=0.6)
+        ax.legend(loc="upper right", fontsize=9)
+
+    def _draw_theta(ax: Axes) -> None:
+        ax.plot(t, df["theta"], "k.", markersize=2, alpha=0.4, label="theta(t) desenrollado")
+        ax.plot(t, df["theta_filt"], "b-", linewidth=1.8, label="theta(t) filtrado")
+        if fit_result:
+            if fit_result.get("model") == "MCU (Lineal)":
+                th0 = fit_result["theta_0"]
+                w = fit_result["omega"]
+                ax.plot(
+                    t,
+                    th0 + w * t,
+                    "r--",
+                    linewidth=2,
+                    label=f"Ajuste MCU: w = {w:.3f} +- {fit_result['sigma_omega']:.3f} rad/s",
+                )
+            elif fit_result.get("model") == "MCUV (Parabólico)":
+                th0 = fit_result["theta_0"]
+                w0 = fit_result["omega_0"]
+                a = fit_result["alpha"]
+                ax.plot(
+                    t,
+                    th0 + w0 * t + 0.5 * a * (t**2),
+                    "r--",
+                    linewidth=2,
+                    label=f"Ajuste MCUV: a = {a:.3f} rad/s²",
+                )
+        ax.set_xlabel("Tiempo t [s]")
+        ax.set_ylabel("Ángulo theta [rad]")
+        ax.set_title(CIRCULAR_DASHBOARD_BASE_PANELS[2], fontweight="bold")
+        ax.grid(True, linestyle="--", alpha=0.6)
+        ax.legend(loc="upper left", fontsize=9)
+
+    def _draw_omega(ax: Axes) -> None:
+        ax.plot(t, df["omega_raw"], "gray", alpha=0.4, linewidth=1, label="omega crudo")
+        ax.plot(t, df["omega_filt"], "b-", linewidth=2, label="omega filtrado (Savitzky-Golay)")
+        ax.set_xlabel("Tiempo t [s]")
+        ax.set_ylabel("Velocidad angular omega [rad/s]")
+        ax.set_title(CIRCULAR_DASHBOARD_BASE_PANELS[3], fontweight="bold")
+        ax.grid(True, linestyle="--", alpha=0.6)
+        ax.legend(loc="upper right", fontsize=9)
+
+    def _draw_an_contrast(ax: Axes) -> None:
+        ax.plot(t, df["a_centripeta_derivada"], "r-", linewidth=1.8, label="a_n (Proyección derivada cartesiana)")
+        ax.plot(t, df["a_centripeta_cinematica"], "g--", linewidth=1.8, label="a_n = omega^2 * R (Cinemática)")
+        ax.set_xlabel("Tiempo t [s]")
+        ax.set_ylabel("Aceleración centrípeta a_n [m/s²]")
+        ax.set_title(CIRCULAR_DASHBOARD_BASE_PANELS[4], fontweight="bold")
+        ax.grid(True, linestyle="--", alpha=0.6)
+        ax.legend(loc="upper right", fontsize=9)
+
+    def _draw_an_residuals(ax: Axes) -> None:
+        ax.plot(t, df["discrepancia_an"], "m-", linewidth=1.5, label="Delta a_n = a_n(deriv) - omega²·R")
+        ax.axhline(0, color="k", linestyle=":", alpha=0.8)
+        ax.set_xlabel("Tiempo t [s]")
+        ax.set_ylabel("Error residual [m/s²]")
+        ax.set_title(CIRCULAR_DASHBOARD_BASE_PANELS[5], fontweight="bold")
+        ax.grid(True, linestyle="--", alpha=0.6)
+        ax.legend(loc="upper right", fontsize=9)
+
+    def _draw_x(ax: Axes) -> None:
+        ax.plot(t, df["x"], "b.", markersize=3, alpha=0.5, label="x medido (crudo)")
+        ax.plot(t, df["x_filt"], "b-", linewidth=2, label="x filtrado (Savitzky-Golay)")
+        ax.set_xlabel("Tiempo t [s]")
+        ax.set_ylabel("Posición horizontal x [m]")
+        ax.set_title(CIRCULAR_DASHBOARD_BASE_PANELS[6], fontweight="bold")
+        ax.grid(True, linestyle="--", alpha=0.6)
+        ax.legend(loc="upper right", fontsize=9)
+
+    def _draw_y(ax: Axes) -> None:
+        ax.plot(t, df["y"], "b.", markersize=3, alpha=0.5, label="y medido (crudo)")
+        ax.plot(t, df["y_filt"], "b-", linewidth=2, label="y filtrado (Savitzky-Golay)")
+        ax.set_xlabel("Tiempo t [s]")
+        ax.set_ylabel("Posición vertical y [m]")
+        ax.set_title(CIRCULAR_DASHBOARD_BASE_PANELS[7], fontweight="bold")
+        ax.grid(True, linestyle="--", alpha=0.6)
+        ax.legend(loc="upper right", fontsize=9)
+
+    specs: List[Tuple[int, str, str, Tuple[float, float], Callable[[Axes], None]]] = [
+        (1, "trayectoria_xy", CIRCULAR_DASHBOARD_BASE_PANELS[0], (7.2, 7.2), _draw_trajectory),
+        (2, "radio_tiempo", CIRCULAR_DASHBOARD_BASE_PANELS[1], (9.5, 4.8), _draw_radius),
+        (3, "posicion_angular", CIRCULAR_DASHBOARD_BASE_PANELS[2], (9.5, 4.8), _draw_theta),
+        (4, "velocidad_angular", CIRCULAR_DASHBOARD_BASE_PANELS[3], (9.5, 4.8), _draw_omega),
+        (5, "contraste_aceleracion_normal", CIRCULAR_DASHBOARD_BASE_PANELS[4], (9.5, 4.8), _draw_an_contrast),
+        (6, "residuos_aceleracion_normal", CIRCULAR_DASHBOARD_BASE_PANELS[5], (9.5, 4.8), _draw_an_residuals),
+        (7, "posicion_x_tiempo", CIRCULAR_DASHBOARD_BASE_PANELS[6], (9.5, 4.8), _draw_x),
+        (8, "posicion_y_tiempo", CIRCULAR_DASHBOARD_BASE_PANELS[7], (9.5, 4.8), _draw_y),
+    ]
+
+    if has_forces and df_forces is not None:
+        unit, fn_col, ft_col, _, _ = _force_columns(df_forces)
+        t_f = df_forces["t"].values if "t" in df_forces.columns else t[: len(df_forces)]
+
+        def _draw_force_components(ax: Axes) -> None:
+            ax.plot(t_f, df_forces[fn_col], "b-", linewidth=1.8, label="F normal (centrípeta)")
+            ax.plot(t_f, df_forces[ft_col], "g-", linewidth=1.8, label="F tangencial")
+            ax.axhline(0, color="k", linestyle=":", alpha=0.7)
+            ax.set_xlabel("Tiempo t [s]")
+            ax.set_ylabel(f"Fuerza [{unit}]")
+            ax.set_title(CIRCULAR_DASHBOARD_FORCE_PANELS[0], fontweight="bold")
+            ax.margins(y=0.16)
+            ax.grid(True, linestyle="--", alpha=0.6)
+            ax.legend(loc="center right", fontsize=8.5 if not compact_fbd else 8)
+
+        specs.extend([
+            (9, "componentes_fuerza", CIRCULAR_DASHBOARD_FORCE_PANELS[0], (9.5, 4.8), _draw_force_components),
+            (
+                10,
+                "diagrama_cuerpo_libre",
+                CIRCULAR_DASHBOARD_FORCE_PANELS[1],
+                (7.5, 7.5),
+                lambda ax: _draw_fbd_panel(
+                    ax,
+                    CIRCULAR_DASHBOARD_FORCE_PANELS[1],
+                    force_diagram,
+                    force_summary,
+                    compact=compact_fbd,
+                ),
+            ),
+        ])
+
+    return has_forces, specs
+
+
+def plot_kinematics_panels(
+    df: pd.DataFrame,
+    xc: float,
+    yc: float,
+    output_dir: str,
+    fit_result: Optional[Dict[str, Any]] = None,
+    df_forces: Optional[pd.DataFrame] = None,
+    force_summary: Optional[Dict[str, Dict[str, Any]]] = None,
+    force_diagram: Optional[Dict[str, Any]] = None,
+) -> List[Dict[str, Any]]:
+    """Genera un PNG independiente y legible por cada gráfico de movimiento circular."""
+    _, specs = _circular_panel_specs(
+        df,
+        xc,
+        yc,
+        fit_result,
+        df_forces,
+        force_summary,
+        force_diagram,
+        compact_fbd=False,
+    )
+    return _save_individual_panels(specs, output_dir)
+
+
 def plot_kinematics_dashboard(
     df: pd.DataFrame,
     xc: float,
@@ -747,177 +1017,22 @@ def plot_kinematics_dashboard(
     Si se pasan datos de fuerzas se agregan dos paneles: componentes F_n/F_t
     y diagrama de cuerpo libre con el resumen de fuerzas.
     """
-    has_forces = df_forces is not None and "f_especifica_n_N_por_kg" in df_forces.columns
+    has_forces, specs = _circular_panel_specs(
+        df,
+        xc,
+        yc,
+        fit_result,
+        df_forces,
+        force_summary,
+        force_diagram,
+        compact_fbd=True,
+    )
     n_rows = 5 if has_forces else 4
     fig, axes = plt.subplots(n_rows, 2, figsize=(15, 23 if has_forces else 20))
     plt.subplots_adjust(hspace=0.32, wspace=0.25)
 
-    t = df["t"].values
-
-    # 1. Trayectoria espacial (x, y)
-    ax1 = axes[0, 0]
-    ax1.plot(df["x"], df["y"], "b.", markersize=3, alpha=0.5, label="Posición medida")
-    ax1.plot(df["x_filt"], df["y_filt"], "b-", linewidth=2, label="Trayectoria filtrada")
-    ax1.plot(xc, yc, "ro", markersize=8, label=f"Centro ({xc:.3f}, {yc:.3f}) m")
-
-    # Dibujar círculo teórico
-    r_mean = float(np.mean(df["r"]))
-    angles = np.linspace(0, 2 * np.pi, 200)
-    circle_x = xc + r_mean * np.cos(angles)
-    circle_y = yc + r_mean * np.sin(angles)
-    ax1.plot(circle_x, circle_y, "r--", linewidth=1.5, label=f"Círculo ajustado (R={r_mean:.3f} m)")
-
-    ax1.set_xlabel("x [m]")
-    ax1.set_ylabel("y [m]")
-    ax1.set_title(CIRCULAR_DASHBOARD_BASE_PANELS[0], fontweight="bold")
-    ax1.set_aspect("equal", adjustable="box")
-    ax1.grid(True, linestyle="--", alpha=0.6)
-    ax1.legend(loc="upper right", fontsize=9)
-
-    # 2. Radio instantáneo R(t) (Chequeo de perspectiva)
-    ax2 = axes[0, 1]
-    ax2.plot(t, df["r"], "b-", linewidth=1.5, label="R(t) medido")
-    ax2.axhline(r_mean, color="r", linestyle="--", label=f"R medio = {r_mean:.4f} m")
-    ax2.fill_between(
-        t,
-        r_mean - np.std(df["r"]),
-        r_mean + np.std(df["r"]),
-        color="red",
-        alpha=0.15,
-        label=f"+-1 sigma ({np.std(df['r']):.4f} m)",
-    )
-    ax2.set_xlabel("Tiempo t [s]")
-    ax2.set_ylabel("Radio R [m]")
-    ax2.set_title(CIRCULAR_DASHBOARD_BASE_PANELS[1], fontweight="bold")
-    ax2.grid(True, linestyle="--", alpha=0.6)
-    ax2.legend(loc="upper right", fontsize=9)
-
-    # 3. Ángulo polar theta(t) y ajuste
-    ax3 = axes[1, 0]
-    ax3.plot(t, df["theta"], "k.", markersize=2, alpha=0.4, label="theta(t) desenrollado")
-    ax3.plot(t, df["theta_filt"], "b-", linewidth=1.8, label="theta(t) filtrado")
-
-    if fit_result:
-        if fit_result.get("model") == "MCU (Lineal)":
-            th0 = fit_result["theta_0"]
-            w = fit_result["omega"]
-            ax3.plot(
-                t,
-                th0 + w * t,
-                "r--",
-                linewidth=2,
-                label=f"Ajuste MCU: w = {w:.3f} +- {fit_result['sigma_omega']:.3f} rad/s",
-            )
-        elif fit_result.get("model") == "MCUV (Parabólico)":
-            th0 = fit_result["theta_0"]
-            w0 = fit_result["omega_0"]
-            a = fit_result["alpha"]
-            ax3.plot(
-                t,
-                th0 + w0 * t + 0.5 * a * (t**2),
-                "r--",
-                linewidth=2,
-                label=f"Ajuste MCUV: a = {a:.3f} rad/s²",
-            )
-
-    ax3.set_xlabel("Tiempo t [s]")
-    ax3.set_ylabel("Ángulo theta [rad]")
-    ax3.set_title(CIRCULAR_DASHBOARD_BASE_PANELS[2], fontweight="bold")
-    ax3.grid(True, linestyle="--", alpha=0.6)
-    ax3.legend(loc="upper left", fontsize=9)
-
-    # 4. Velocidad angular omega(t)
-    ax4 = axes[1, 1]
-    ax4.plot(t, df["omega_raw"], "gray", alpha=0.4, linewidth=1, label="omega crudo")
-    ax4.plot(t, df["omega_filt"], "b-", linewidth=2, label="omega filtrado (Savitzky-Golay)")
-    ax4.set_xlabel("Tiempo t [s]")
-    ax4.set_ylabel("Velocidad angular omega [rad/s]")
-    ax4.set_title(CIRCULAR_DASHBOARD_BASE_PANELS[3], fontweight="bold")
-    ax4.grid(True, linestyle="--", alpha=0.6)
-    ax4.legend(loc="upper right", fontsize=9)
-
-    # 5. Aceleración centrípeta: Derivada vs. Cinemática
-    ax5 = axes[2, 0]
-    ax5.plot(t, df["a_centripeta_derivada"], "r-", linewidth=1.8, label="a_n (Proyección derivada cartesiana)")
-    ax5.plot(t, df["a_centripeta_cinematica"], "g--", linewidth=1.8, label="a_n = omega^2 * R (Cinemática)")
-    ax5.set_xlabel("Tiempo t [s]")
-    ax5.set_ylabel("Aceleración centrípeta a_n [m/s²]")
-    ax5.set_title(CIRCULAR_DASHBOARD_BASE_PANELS[4], fontweight="bold")
-    ax5.grid(True, linestyle="--", alpha=0.6)
-    ax5.legend(loc="upper right", fontsize=9)
-
-    # 6. Discrepancia residual a_n
-    ax6 = axes[2, 1]
-    disc = df["discrepancia_an"]
-    ax6.plot(t, disc, "m-", linewidth=1.5, label="Delta a_n = a_n(deriv) - omega²·R")
-    ax6.axhline(0, color="k", linestyle=":", alpha=0.8)
-    ax6.set_xlabel("Tiempo t [s]")
-    ax6.set_ylabel("Error residual [m/s²]")
-    ax6.set_title(CIRCULAR_DASHBOARD_BASE_PANELS[5], fontweight="bold")
-    ax6.grid(True, linestyle="--", alpha=0.6)
-    ax6.legend(loc="upper right", fontsize=9)
-
-    ax7 = axes[3, 0]
-    ax7.plot(t, df["x"], "b.", markersize=3, alpha=0.5, label="x medido (crudo)")
-    ax7.plot(t, df["x_filt"], "b-", linewidth=2, label="x filtrado (Savitzky-Golay)")
-    ax7.set_xlabel("Tiempo t [s]")
-    ax7.set_ylabel("Posición horizontal x [m]")
-    ax7.set_title(CIRCULAR_DASHBOARD_BASE_PANELS[6], fontweight="bold")
-    ax7.grid(True, linestyle="--", alpha=0.6)
-    ax7.legend(loc="upper right", fontsize=9)
-
-    ax8 = axes[3, 1]
-    ax8.plot(t, df["y"], "b.", markersize=3, alpha=0.5, label="y medido (crudo)")
-    ax8.plot(t, df["y_filt"], "b-", linewidth=2, label="y filtrado (Savitzky-Golay)")
-    ax8.set_xlabel("Tiempo t [s]")
-    ax8.set_ylabel("Posición vertical y [m]")
-    ax8.set_title(CIRCULAR_DASHBOARD_BASE_PANELS[7], fontweight="bold")
-    ax8.grid(True, linestyle="--", alpha=0.6)
-    ax8.legend(loc="upper right", fontsize=9)
-
-    if has_forces:
-        unit, fn_col, ft_col, _, _ = _force_columns(df_forces)
-        t_f = (
-            df_forces["t"].values
-            if "t" in df_forces.columns
-            else t[: len(df_forces)]
-        )
-
-        ax9 = axes[4, 0]
-        ax9.plot(t_f, df_forces[fn_col], "b-", linewidth=1.8, label="F normal (centrípeta)")
-        ax9.plot(t_f, df_forces[ft_col], "g-", linewidth=1.8, label="F tangencial")
-        ax9.axhline(0, color="k", linestyle=":", alpha=0.7)
-        ax9.set_xlabel("Tiempo t [s]")
-        ax9.set_ylabel(f"Fuerza [{unit}]")
-        ax9.set_title(
-            CIRCULAR_DASHBOARD_FORCE_PANELS[0],
-            fontweight="bold",
-        )
-        ax9.margins(y=0.16)
-        ax9.grid(True, linestyle="--", alpha=0.6)
-        ax9.legend(loc="center right", fontsize=8)
-
-        ax10 = axes[4, 1]
-        if force_diagram:
-            _draw_force_arrows(ax10, force_diagram, compact=True)
-        ax10.set_title(CIRCULAR_DASHBOARD_FORCE_PANELS[1], fontweight="bold")
-        summary = _summary_lines(force_summary)
-        if summary:
-            ax10.text(
-                0.5,
-                -0.22,
-                summary,
-                transform=ax10.transAxes,
-                ha="center",
-                va="top",
-                fontsize=7.5,
-                bbox={
-                    "boxstyle": "round",
-                    "facecolor": "white",
-                    "edgecolor": "#888888",
-                    "alpha": 0.9,
-                },
-            )
+    for idx_pos, (_, _, _, _, draw_fn) in enumerate(specs):
+        draw_fn(axes[idx_pos // 2, idx_pos % 2])
 
     plt.suptitle("Línea III (Grupo 6) - Análisis Cinemático y Dinámico de Movimiento Circular", fontsize=16, fontweight="bold")
 

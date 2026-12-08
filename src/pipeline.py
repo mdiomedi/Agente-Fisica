@@ -32,6 +32,7 @@ from src.kinematics import (
     compute_circular_kinematics,
     fit_free_fall,
     fit_mcu,
+    fit_mcuv,
     get_kinematic_vectors,
 )
 from src.tracker_comparison import load_tracker_file, compare_trajectories
@@ -39,7 +40,9 @@ from src.tracking import VideoTracker
 from src.visualizer import (
     plot_force_diagram,
     plot_free_fall_dashboard,
+    plot_free_fall_panels,
     plot_kinematics_dashboard,
+    plot_kinematics_panels,
     render_annotated_video,
     render_annotated_video_cartesian,
 )
@@ -177,6 +180,18 @@ def run_pipeline(
         savgol_window=savgol_window, savgol_polyorder=savgol_polyorder,
     )
     mcu_res = fit_mcu(df_kin["t"].values, df_kin["theta"].values)
+    try:
+        mcuv_res = fit_mcuv(df_kin["t"].values, df_kin["theta"].values)
+    except Exception:  # noqa: BLE001
+        mcuv_res = {
+            "alpha": float(np.mean(df_kin["alpha_filt"])),
+            "sigma_alpha": (
+                float(np.std(df_kin["alpha_filt"], ddof=1) / np.sqrt(len(df_kin)))
+                if len(df_kin) > 1
+                else 0.0
+            ),
+            "r_squared": float(mcu_res["r_squared"]),
+        }
 
     an_deriv_mean = float(np.mean(df_kin["a_centripeta_derivada"]))
     an_cin_mean = float(np.mean(df_kin["a_centripeta_cinematica"]))
@@ -184,6 +199,59 @@ def run_pipeline(
     a_t_mean = float(np.mean(df_kin["a_tangencial"]))
     sigma_a_t = float(np.std(df_kin["a_tangencial"], ddof=1) / np.sqrt(len(df_kin))) \
         if len(df_kin) > 1 else 0.0
+    a_total_mean = float(np.mean(df_kin["a_mag_filt"]))
+    sigma_a_total = float(np.std(df_kin["a_mag_filt"], ddof=1) / np.sqrt(len(df_kin))) \
+        if len(df_kin) > 1 else 0.0
+
+    alpha_fit = float(mcuv_res["alpha"])
+    sigma_alpha_fit = float(mcuv_res["sigma_alpha"])
+    r2_mcu = float(mcu_res["r_squared"])
+    r2_mcuv = float(mcuv_res["r_squared"])
+    n_pts = len(df_kin)
+    omega_cv = (
+        float(np.std(df_kin["omega_filt"], ddof=1) / max(abs(float(mcu_res["omega"])), 1e-9))
+        if n_pts > 1
+        else 0.0
+    )
+    an_cv = (
+        float(np.std(df_kin["a_centripeta_derivada"], ddof=1) / max(abs(an_deriv_mean), 1e-9))
+        if n_pts > 1
+        else 0.0
+    )
+    a_total_cv = (
+        float(np.std(df_kin["a_mag_filt"], ddof=1) / max(abs(a_total_mean), 1e-9))
+        if n_pts > 1
+        else 0.0
+    )
+    is_alpha_zero_mcu = (
+        r2_mcu >= 0.992
+        and abs(alpha_fit) <= max(0.08 * abs(float(mcu_res["omega"])), 3.0 * sigma_alpha_fit, 0.05)
+        and omega_cv <= 0.10
+    )
+    is_mcuv_alpha_const = (
+        not is_alpha_zero_mcu
+        and r2_mcuv >= 0.992
+        and abs(alpha_fit) > 2.0 * sigma_alpha_fit
+    )
+    polar_constancy = (
+        "mcu" if is_alpha_zero_mcu else ("mcuv" if is_mcuv_alpha_const else "variable")
+    )
+    if is_alpha_zero_mcu and an_cv <= 0.12 and a_total_cv <= 0.12:
+        intrinsic_constancy = "mcu_const_mag"
+    elif is_mcuv_alpha_const:
+        intrinsic_constancy = "mcuv_const_at"
+    else:
+        intrinsic_constancy = "variable"
+    acceleration_summary = {
+        "polar_constancy": polar_constancy,
+        "intrinsic_constancy": intrinsic_constancy,
+        "alpha_fit": alpha_fit,
+        "sigma_alpha_fit": sigma_alpha_fit,
+        "r_squared_mcuv": r2_mcuv,
+        "omega_cv": omega_cv,
+        "an_cv": an_cv,
+        "a_total_cv": a_total_cv,
+    }
 
     # 4b. Fuerzas resultantes e inferidas según el modelo de contacto
     _progress("Calculando fuerzas...", 0.76)
@@ -263,6 +331,16 @@ def run_pipeline(
         force_summary=force_summary,
         force_diagram=force_diagram_vectors,
     )
+    dashboard_panels = plot_kinematics_panels(
+        df_kin,
+        xc,
+        yc,
+        output_dir=os.path.join(output_dir, f"graficos_{basename}"),
+        fit_result=mcu_res,
+        df_forces=df_forces,
+        force_summary=force_summary,
+        force_diagram=force_diagram_vectors,
+    )
 
     video_out = os.path.join(output_dir, f"video_anotado_{basename}.mp4")
     render_annotated_video(
@@ -310,6 +388,12 @@ def run_pipeline(
         "y_max_filt": float(np.max(df_kin["y_filt"])),
         "a_tangencial_medio": a_t_mean,
         "sigma_a_tangencial": sigma_a_t,
+        "a_total_medio": a_total_mean,
+        "sigma_a_total": sigma_a_total,
+        "alpha": alpha_fit,
+        "sigma_alpha": sigma_alpha_fit,
+        "r_squared_mcuv": r2_mcuv,
+        "acceleration_summary": acceleration_summary,
         "motion_type": motion_type,
         "contact_model": force_diagram_vectors["contact_model"],
         "mass_kg": mass_kg,
@@ -323,6 +407,7 @@ def run_pipeline(
         "kinematic_vectors": kinematic_vectors,
         "df_forces": df_forces,
         "dashboard_path": dashboard_out,
+        "dashboard_panels": dashboard_panels,
         "annotated_video_path": video_out,
         "tracker_comparison": tracker_comparison,
     }
@@ -467,6 +552,14 @@ def run_free_fall_pipeline(
         force_summary=force_summary,
         force_diagram=force_diagram_vectors,
     )
+    dashboard_panels = plot_free_fall_panels(
+        df_kin,
+        output_dir=os.path.join(output_dir, f"graficos_{basename}"),
+        fit_result=fit_res,
+        df_forces=df_forces,
+        force_summary=force_summary,
+        force_diagram=force_diagram_vectors,
+    )
 
     video_out = os.path.join(output_dir, f"video_anotado_{basename}.mp4")
     render_annotated_video_cartesian(
@@ -514,6 +607,7 @@ def run_free_fall_pipeline(
         "kinematic_vectors": kinematic_vectors,
         "df_forces": df_forces,
         "dashboard_path": dashboard_out,
+        "dashboard_panels": dashboard_panels,
         "annotated_video_path": video_out,
         "tracker_comparison": None,
     }

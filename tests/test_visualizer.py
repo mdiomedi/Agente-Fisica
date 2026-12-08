@@ -18,7 +18,9 @@ from src.visualizer import (  # noqa: E402
     _place_force_labels,
     plot_force_diagram,
     plot_free_fall_dashboard,
+    plot_free_fall_panels,
     plot_kinematics_dashboard,
+    plot_kinematics_panels,
     render_annotated_video_cartesian,
 )
 
@@ -112,6 +114,24 @@ class TestVisualizer(unittest.TestCase):
             plot_free_fall_dashboard(free_fall_frame(), save_path=free_path)
             self.assertTrue(os.path.getsize(circular_path) > 0)
             self.assertTrue(os.path.getsize(free_path) > 0)
+
+    def test_individual_panels_write_separate_pngs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            circ_panels = plot_kinematics_panels(
+                circular_frame(),
+                0.0,
+                0.0,
+                output_dir=os.path.join(tmp, "circular_panels"),
+            )
+            free_panels = plot_free_fall_panels(
+                free_fall_frame(),
+                output_dir=os.path.join(tmp, "free_panels"),
+            )
+            self.assertEqual(len(circ_panels), 8)
+            self.assertEqual(len(free_panels), 4)
+            for panel in circ_panels + free_panels:
+                self.assertTrue(os.path.exists(panel["path"]))
+                self.assertTrue(os.path.getsize(panel["path"]) > 0)
 
     def test_annotated_video_respects_vector_scale_zero(self):
         # Sin video de entrada verificamos que el parámetro llegue a la firma

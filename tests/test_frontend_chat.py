@@ -80,6 +80,11 @@ class FrontendChatTests(unittest.TestCase):
             at.session_state["pipeline_results"] = result
             at.selectbox[0].set_value(os.path.basename(video_path)).run()
             self.assertFalse(at.exception)
+            markdown_text = "\n".join(m.value for m in at.markdown)
+            self.assertIn("Coordenadas Polares", markdown_text)
+            self.assertIn("Coordenadas Intrínsecas", markdown_text)
+            self.assertTrue(any(m.label == "Aceleración angular α" for m in at.metric))
+            self.assertTrue(any(m.label == "Aceleración total |a|" for m in at.metric))
             self.assertFalse(at.checkbox(key="manual_calibration").value)
             at.checkbox(key="manual_calibration").check().run()
             self.assertFalse(at.exception)
@@ -101,6 +106,53 @@ class FrontendChatTests(unittest.TestCase):
             self.assertEqual(len(at.session_state["assistant_chat"]), 4)
         finally:
             os.remove(video_path)
+
+    def test_artifacts_tab_renders_separate_dashboard_panels(self):
+        app_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "frontend", "app.py"))
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as tmp:
+            panel_paths = []
+            for idx in (1, 2):
+                p_path = os.path.join(tmp, f"0{idx}_panel.png")
+                Image.new("RGB", (8, 8), color=(30, 120, 200)).save(p_path)
+                panel_paths.append(p_path)
+
+            at = AppTest.from_file(app_path, default_timeout=15)
+            at.run()
+            at.session_state["main_navigation"] = "🧪 Demo sintética interactiva"
+            at.session_state["demo_results"] = {
+                "analysis_id": "demo_panels_test",
+                "motion_type": "caida_libre",
+                "fps": 30.0,
+                "n_detected": 10,
+                "n_frames": 10,
+                "scale": 650.0,
+                "sigma_scale": 5.0,
+                "y_0": 1.6,
+                "sigma_y_0": 0.01,
+                "v_0": 0.0,
+                "sigma_v_0": 0.01,
+                "g": 9.8,
+                "sigma_g": 0.02,
+                "discrepancy_g": 0.01,
+                "z_score_g": 0.5,
+                "r_squared": 0.9999,
+                "rmse_residuals": 0.001,
+                "min_height_m": 0.2,
+                "g_ref_m_s2": 9.80665,
+                "dashboard_panels": [
+                    {"index": 1, "key": "altura", "title": "1. Altura y(t)", "path": panel_paths[0]},
+                    {"index": 2, "key": "velocidad", "title": "2. Velocidad vy(t)", "path": panel_paths[1]},
+                ],
+            }
+            at.session_state["results_tabs_report_demo_panels_test"] = "🎬 Artefactos"
+            at.run()
+            self.assertFalse(at.exception)
+            self.assertTrue(any(r.key == "chart_view_report_demo_panels_test" for r in at.radio))
+            at.radio(key="chart_view_report_demo_panels_test").set_value("single").run()
+            self.assertFalse(at.exception)
+            self.assertTrue(any(s.key == "chart_select_report_demo_panels_test" for s in at.selectbox))
 
 
 if __name__ == "__main__":
